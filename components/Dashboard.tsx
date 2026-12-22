@@ -205,7 +205,6 @@ const Dashboard: React.FC = () => {
   const ent = useEntitlementStore((s) => s.entitlement);
   const sub = useEntitlementStore((s) => s.subscription);
   const plans = useEntitlementStore((s) => s.plans);
-  const entInitialized = useEntitlementStore((s) => s.initialized);
   const refresh = useEntitlementStore((s) => s.refresh);
 
   const [cancelling, setCancelling] = useState(false);
@@ -236,12 +235,6 @@ const Dashboard: React.FC = () => {
     setLocalFavorites(new Set(favoriteIds));
     localStorage.setItem('quiz_favorites', JSON.stringify(favoriteIds));
   }, [userQuizzes]);
-
-  useEffect(() => {
-    if (session?.user?.id && !entInitialized) {
-      refresh(session.user.id);
-    }
-  }, [session, refresh, entInitialized]);
 
   const handleCancel = async () => {
     if (!window.confirm('Отменить подписку? Доступ сохранится до конца оплаченного периода.')) return;
@@ -295,12 +288,12 @@ const Dashboard: React.FC = () => {
 
   const stats = useMemo(() => {
     const totalQuizzes = userQuizzes.length;
-    const totalNodes = userQuizzes.reduce((acc, quiz) => acc + (quiz.quiz_data.nodes?.length || 0), 0);
+    const totalNodes = userQuizzes.reduce((acc, quiz) => acc + (quiz.node_count ?? quiz.quiz_data.nodes?.length ?? 0), 0);
     const totalQuestions = userQuizzes.reduce((acc, quiz) => {
       const questionNodes = quiz.quiz_data.nodes?.filter((n) => (
         n.type === CustomNodeType.Question || n.type === CustomNodeType.MultipleChoice
       )).length || 0;
-      return acc + questionNodes;
+      return acc + (quiz.question_count ?? questionNodes);
     }, 0);
 
     const recentQuizzes = userQuizzes.filter((quiz) => {
@@ -322,7 +315,8 @@ const Dashboard: React.FC = () => {
 
   const filteredAndSortedQuizzes = useMemo(() => {
     let filtered = userQuizzes.filter((quiz) =>
-      quiz.name.toLowerCase().includes(searchTerm.toLowerCase()),
+      [quiz.name, quiz.quiz_data.description, ...(quiz.quiz_data.keywords ?? [])]
+        .some(text => text?.toLowerCase().includes(searchTerm.toLowerCase())),
     );
 
     if (filterTab === 'recent') {
@@ -458,7 +452,12 @@ const Dashboard: React.FC = () => {
           <aside className="relative overflow-hidden rounded-[2rem_0.75rem_2rem_0.75rem] bg-white p-6 shadow-[0_16px_48px_rgba(120,53,15,0.06)]">
             <div className="absolute -right-12 -top-10 h-36 w-36 rounded-full bg-amber-200/30 blur-3xl" />
             <p className="relative text-[10px] font-bold uppercase tracking-[0.24em] text-stone-400">статус доступа</p>
-            {ent.plan === 'pro' && sub ? (
+            {ent.plan === 'pro' && !sub ? (
+              <div className="relative mt-5">
+                <h2 className="font-serif text-3xl font-semibold text-stone-950">PRO</h2>
+                <p className="mt-3 text-sm text-stone-700">Доступ активен{ent.valid_until ? ` до ${formatDate(ent.valid_until)}` : ''}.</p>
+              </div>
+            ) : ent.plan === 'pro' && sub ? (
               <div className="relative mt-5">
                 <div className="overflow-hidden rounded-[1.75rem_0.75rem_1.75rem_0.75rem] border border-amber-200/60 bg-amber-50/60 p-5 md:p-6">
                   <header className="flex items-start justify-between flex-wrap gap-3">

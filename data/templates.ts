@@ -1,7 +1,7 @@
 
 import { QuizData } from '../types.ts';
 
-export interface Template {
+interface Template {
     id: string;
     title: string;
     description: string;

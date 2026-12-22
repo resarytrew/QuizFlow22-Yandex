@@ -203,7 +203,7 @@ export function StudioScenarios() {
             <span>Ваш контекст.</span>
           </h2>
         </div>
-        <div className="studio-scenario-tabs" aria-label="Выберите применение">
+        <div className="studio-scenario-tabs" role="group" aria-label="Выберите применение">
           {scenarios.map((item, i) => (
             <button
               key={item.label}

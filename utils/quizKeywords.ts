@@ -1,5 +1,5 @@
 export const MAX_QUIZ_KEYWORDS = 8;
-export const MAX_QUIZ_KEYWORD_LENGTH = 24;
+const MAX_QUIZ_KEYWORD_LENGTH = 24;
 
 export function normalizeQuizKeywords(input: unknown): string[] {
   const rawItems = Array.isArray(input)

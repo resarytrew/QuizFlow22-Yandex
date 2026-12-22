@@ -1,5 +1,6 @@
 
 import React, { useState } from 'react';
+import { isInGallery } from '../utils/publication';
 import { useAppNavigation } from '@/src/router/useAppNavigation';
 import { Quiz, QuizVisibility } from '../types.ts';
 import { useQuizDataStore } from '../store/useQuizDataStore.ts';
@@ -23,17 +24,21 @@ function resolveVisibility(quiz: Quiz): QuizVisibility {
     return quiz.is_published ? 'public' : 'private';
 }
 
-const VisibilityBadge: React.FC<{ visibility: QuizVisibility; status?: string; compact?: boolean }> = ({ visibility, status, compact }) => {
+const VisibilityBadge: React.FC<{ visibility: QuizVisibility; published: boolean; status?: string; compact?: boolean }> = ({ visibility, status, published, compact }) => {
     const sizeClass = compact ? 'px-2 py-1 text-[9px]' : 'px-2.5 py-1 text-[10px]';
 
+    if (visibility !== 'private' && ['blocked','hidden','deleted'].includes(status ?? '')) {
+        return <span className={`rounded-md bg-slate-100 text-slate-800 ${sizeClass}`}>Доступ приостановлен</span>;
+    }
     if (visibility === 'public') {
         return (
             <span
                 className={`inline-flex items-center gap-1.5 rounded-md border border-emerald-200/80 bg-emerald-50/80 ${sizeClass} font-bold uppercase tracking-[0.14em] text-emerald-700`}
-                title={status === "approved" ? "Квиз одобрен и опубликован" : "В галерее появится только после одобрения модератором"}
+                title={published ? "Участникам доступна одобренная версия" : "В галерее появится только после одобрения модератором"}
             >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                {status === "approved" ? "В галерее" : status === "rejected" ? "Отклонён" : status === "blocked" || status === "hidden" ? "Скрыт" : "На модерации"}
+                {published ? (status === 'approved' ? 'В галерее' : status === 'rejected' ? 'В галерее · правки отклонены' : 'В галерее · есть правки')
+                  : status === 'rejected' ? 'Отклонён' : ['blocked','hidden','deleted'].includes(status ?? '') ? 'Скрыт' : 'На модерации'}
             </span>
         );
     }
@@ -129,7 +134,7 @@ const QuizCard: React.FC<Props> = ({ quiz, viewMode, onToggleFavorite, onDelete 
 
     const isAnalyticsOpen = analyticsQuizId === quiz.id;
 
-    const nodeCount = quiz.quiz_data.nodes?.length || 0;
+    const nodeCount = quiz.node_count ?? quiz.quiz_data.nodes?.length ?? 0;
     const creationDate = new Date(quiz.created_at).toLocaleDateString('ru-RU', {
         day: 'numeric', month: 'long', year: 'numeric'
     });
@@ -146,7 +151,9 @@ const QuizCard: React.FC<Props> = ({ quiz, viewMode, onToggleFavorite, onDelete 
     const actions = (
         <>
             <ActionButton label="Аналитика" icon={<AnalyticsIcon />} onClick={handleAction(() => setAnalyticsQuizId(quiz.id))} />
-            <ActionButton label="Доступ" icon={<AccessIcon />} onClick={handleAction(() => setIsVisibilityModalOpen(true))} />
+            <ActionButton label="Доступ" icon={<AccessIcon />} onClick={handleAction(async () => {
+                if (await useQuizDataStore.getState().ensureQuizLoaded(quiz.id)) setIsVisibilityModalOpen(true);
+            })} />
             <ActionButton label="Дублировать" icon={<DuplicateIcon />} onClick={handleAction(() => duplicateQuiz(quiz.id))} />
             <ActionButton label="Удалить" icon={<DeleteIcon />} tone="danger" onClick={handleAction(() => onDelete(quiz.id))} />
         </>
@@ -179,7 +186,7 @@ const QuizCard: React.FC<Props> = ({ quiz, viewMode, onToggleFavorite, onDelete 
                                 {quiz.name}
                             </h3>
                             <div className="mt-auto pt-4">
-                                <VisibilityBadge visibility={resolveVisibility(quiz)} status={quiz.moderation_status} compact />
+                                <VisibilityBadge published={isInGallery(quiz)} visibility={resolveVisibility(quiz)} status={quiz.moderation_status} compact />
                             </div>
                         </div>
                         <dl className="mt-5 grid grid-cols-[1fr_auto] gap-3 border-t border-stone-200 pt-4 text-sm">
@@ -207,7 +214,7 @@ const QuizCard: React.FC<Props> = ({ quiz, viewMode, onToggleFavorite, onDelete 
                     <div className="min-w-0 flex-grow">
                         <div className="flex flex-wrap items-center gap-2">
                              <h3 className="truncate font-serif text-2xl font-semibold tracking-[-0.035em] text-stone-950 transition-colors duration-300 group-hover:text-amber-800" title={quiz.name}>{quiz.name}</h3>
-                             <VisibilityBadge visibility={resolveVisibility(quiz)} status={quiz.moderation_status} compact />
+                             <VisibilityBadge published={isInGallery(quiz)} visibility={resolveVisibility(quiz)} status={quiz.moderation_status} compact />
                         </div>
                          <p className="mt-2 text-sm font-medium text-stone-500">Создан: {creationDate} <span className="mx-2 text-stone-300">/</span> <span className="font-mono tabular-nums text-stone-700">{nodeCount}</span> узлов</p>
                     </div>
