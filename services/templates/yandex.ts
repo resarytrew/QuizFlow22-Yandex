@@ -316,12 +316,6 @@ const yandexTemplate = `
         </aside>
     </main>
 
-    <!-- Loading Screen -->
-    <div id="loading-screen" style="position:fixed; inset:0; background:#fff; z-index:9999; display:flex; align-items:center; justify-content:center;">
-        <div style="font-size: 24px; font-weight: 800;">
-            <span style="color:#FF5C00">Я</span>Учебник...
-        </div>
-    </div>
 
     <div id="image-modal" aria-hidden="true">
         <img id="modal-img-src" class="max-w-full max-h-full rounded-2xl shadow-2xl" />
@@ -331,8 +325,7 @@ const yandexTemplate = `
         <img id="lightbox-img" src="" alt="" />
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js" integrity="sha384-D1EB0F6891FE17D7AFA7696C258377E925BB5E445B698BE2BB217E3E99DB8C35C10BD8B50961A22721AB5C2CA2C86A99" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"></script>
     <script>%%QUIZ_SCRIPT%%</script>
 </body>
 </html>

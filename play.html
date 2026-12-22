@@ -16,7 +16,7 @@
     <!--
       CSP notes
       ==========
-      * script-src intentionally mirrors QUIZ_CSP in services/quizGenerator.ts.
+      * Keep the standalone script origins aligned with services/quizGenerator/csp.ts.
         play.tsx:46 uses document.write(result.quiz.html) to splice the
         generated quiz into this same document, so the injected <script
         src="cdn..."> tags and the inline engine script are evaluated
@@ -30,20 +30,8 @@
         is generic on purpose — add a hash on bump.
     -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; frame-src 'self' https://rutube.ru https://vk.com https://*.vk.com https://www.youtube.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
-    <title>Quiz Flow</title>
-
-    <!-- Open Graph / link preview. The values are placeholders that
-         play.tsx replaces with the real quiz title/description once the
-         quiz is loaded, but link-preview crawlers that don't run JS
-         (Telegram, Slack, Discord) see at least something coherent. -->
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Поток" />
-    <meta property="og:title" content="Квиз" />
-    <meta property="og:description" content="Пройдите интерактивный квиз" />
-    <meta property="og:url" content="" id="og-url" />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="Квиз" />
-    <meta name="twitter:description" content="Пройдите интерактивный квиз" />
+    <title>Пройти квиз — Поток</title>
+    <meta name="robots" content="noindex,follow" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -73,8 +61,8 @@
 </head>
   <body>
     <div id="root">
-        <div class="loader"></div>
+        <div class="loader" role="status" aria-label="Загружаем квиз"></div>
     </div>
-    <script type="module" src="./play.tsx"></script>
+    <script type="module" src="./play.ts"></script>
   </body>
 </html>

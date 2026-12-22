@@ -2750,13 +2750,21 @@ const screenQuizTemplate = `
         scene.removeAttribute("data-playback-started");
         var gate = el("article", "sq-recording-gate");
         gate.appendChild(el("h1", "sq-title", "Готово к записи"));
-        gate.appendChild(el("p", "sq-desc", "Нажмите старт в этом окне, чтобы разблокировать звук и начать запись экранной викторины."));
+        var instructions = el("p", "sq-desc", "Нажмите «Начать запись», чтобы разрешить звук и запустить викторину.");
+        gate.appendChild(instructions);
         var button = el("button", "sq-recording-start", "Начать запись");
         button.type = "button";
+        if (window.location.hash === "#screen-quiz-recording-select") {
+          instructions.textContent = "Выберите это окно викторины в диалоге браузера. Затем нажмите «Начать запись».";
+          button.textContent = "Выбрать окно";
+          button.disabled = true;
+          button.setAttribute("data-capture", "waiting");
+        }
         button.addEventListener("click", function () {
+          if (button.hasAttribute("data-capture")) return;
           audioState.unlocked = true;
           startPlayback();
-        }, { once: true });
+        });
         gate.appendChild(button);
         scene.replaceChildren(gate);
       }
@@ -3424,6 +3432,11 @@ const screenQuizTemplate = `
           renderCurrent();
           return;
         }
+        // Logic blocks are not slides. Only an alternative *visible* branch
+        // should prevent the linear fallback used by automatic presentations.
+        if (handle && edges.some(function (edge) {
+          return edge.source === current.id && edge.sourceHandle && isVisibleNodeId(edge.target);
+        })) return;
         var next = getNextVisibleNode(current.id);
         if (next) {
           state.currentId = next.id;
@@ -3434,7 +3447,9 @@ const screenQuizTemplate = `
       function getLinkedVisibleNodeId(sourceId, handle) {
         var outgoing = edges.filter(function (edge) { return edge.source === sourceId; });
         var preferred = outgoing.find(function (item) { return handle && item.sourceHandle === handle; });
-        var candidates = preferred ? [preferred] : outgoing;
+        var candidates = preferred ? [preferred] : outgoing.filter(function (item) {
+          return !item.sourceHandle || item.sourceHandle === 'default';
+        });
         for (var i = 0; i < candidates.length; i += 1) {
           var targetId = candidates[i] && candidates[i].target;
           if (isVisibleNodeId(targetId)) return targetId;

@@ -3,6 +3,10 @@ import { getApiBaseUrl, getApiOrigin } from "../env";
 
 describe("env", () => {
   describe("getApiBaseUrl", () => {
+    it("uses a same-origin API when no build variable is set", () => {
+      expect(getApiBaseUrl()).toBe((import.meta.env.VITE_API_URL?.trim() || "/api").replace(/\/$/, ""));
+    });
+
     it("returns undefined when API URL is missing", () => {
       expect(getApiBaseUrl({ apiUrl: "" })).toBeUndefined();
     });

@@ -34,7 +34,7 @@ const FILES: TargetFile[] = [
     expected: 'allow-scripts allow-same-origin',
   },
   {
-    path: 'components/modals/HtmlPreviewModal.tsx',
+    path: 'components/LandingPage.tsx',
     expected: 'allow-scripts allow-same-origin',
   },
   {

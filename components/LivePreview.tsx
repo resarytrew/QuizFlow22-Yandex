@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useCanvasStore } from '../store/useCanvasStore.ts';
 import { useUIStore } from '../store/useUIStore.ts';
 import { useQuizDataStore } from '../store/useQuizDataStore.ts';
-import { generateQuizHtml } from '../services/quizGenerator';
+import { generateQuizHtml } from '../services/quizGenerator/lazy';
 
 const DEBOUNCE_MS = 400;
 
@@ -45,13 +45,11 @@ const LivePreview: React.FC<{ embedded?: boolean; startNodeId?: string | null }>
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      // preview=true: рендерим для srcdoc iframe в редакторе.
-      // Движок подключается как external `<script type="module">`
-      // (same-origin через Vite middleware), данные — как
-      // `<script type="application/json">`. Никаких inline-скриптов,
-      // поэтому строгий родительский CSP не блокирует.
-      const html = generateQuizHtml(
+    let cancelled = false;
+    debounceRef.current = setTimeout(async () => {
+      // В srcdoc передаём JSON и один внешний скрипт с того же сайта.
+      // Это общий движок или скомпилированный сценарий выбранного шаблона.
+      const html = await generateQuizHtml(
         {
           nodes: previewInputs.nodes,
           edges: previewInputs.edges,
@@ -63,11 +61,13 @@ const LivePreview: React.FC<{ embedded?: boolean; startNodeId?: string | null }>
           startNodeId: previewInputs.previewStartNodeId ?? undefined,
         },
         { preview: true }
-      );
+      ).catch(() => '<p role="alert">Не удалось загрузить шаблон. Повторите попытку.</p>');
+      if (cancelled) return;
       setTrace(null);
       setHtmlContent(html);
     }, DEBOUNCE_MS);
     return () => {
+      cancelled = true;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [previewInputs]);
