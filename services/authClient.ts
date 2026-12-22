@@ -10,7 +10,7 @@ export interface AuthUser {
   blockedUntil?: string | null;
 }
 
-export class AuthRequestError extends Error {
+class AuthRequestError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
   }
@@ -49,14 +49,14 @@ export const authClient = {
   register: (email: string, password: string) => request<{ ok: true; verificationRequired: boolean }>('/register', {
     method: 'POST', body: JSON.stringify({ email, password }),
   }),
-  verifyEmail: (email: string, code: string, purpose: 'verify_email' | 'link_yandex' = 'verify_email') => request<{ ok: true; user: AuthUser }>('/verify-email', {
-    method: 'POST', body: JSON.stringify({ email, code, purpose }),
+  verifyEmail: (email: string, code: string, purpose: 'verify_email' | 'link_yandex' = 'verify_email', signal?: AbortSignal) => request<{ ok: true; user: AuthUser }>('/verify-email', {
+    method: 'POST', signal, body: JSON.stringify({ email, code, purpose }),
   }),
   resendCode: (email: string, purpose: 'verify_email' | 'link_yandex' = 'verify_email') => request<{ ok: true; message: string }>('/resend-code', {
     method: 'POST', body: JSON.stringify({ email, purpose }),
   }),
-  login: (email: string, password: string) => request<{ user: AuthUser }>('/login', {
-    method: 'POST', body: JSON.stringify({ email, password }),
+  login: (email: string, password: string, signal?: AbortSignal) => request<{ user: AuthUser }>('/login', {
+    method: 'POST', signal, body: JSON.stringify({ email, password }),
   }),
   logout: () => request<{ ok: true }>('/logout', { method: 'POST' }),
   logoutAll: () => request<{ ok: true }>('/logout-all', { method: 'POST' }),

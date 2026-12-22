@@ -41,7 +41,7 @@ describe('AuthModal', () => {
     await screen.findByPlaceholderText('000000');
     fireEvent.change(screen.getByPlaceholderText('000000'), { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'Подтвердить почту' }));
-    await waitFor(() => expect(authMocks.verifyEmail).toHaveBeenCalledWith(user.email, '123456'));
+    await waitFor(() => expect(authMocks.verifyEmail).toHaveBeenCalledWith(user.email, '123456', 'verify_email', expect.any(AbortSignal)));
     expect(useAuthStore.getState().user).toEqual(user);
   });
 

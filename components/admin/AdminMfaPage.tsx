@@ -1,3 +1,4 @@
+import { qrImageSource } from './qrImageSource';
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import toast from 'react-hot-toast';
@@ -44,15 +45,6 @@ async function prepareMfa(): Promise<MfaSetupResult> {
       secret: enrolled.secret,
     },
   };
-}
-
-export function qrImageSource(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.startsWith('data:image/')) return trimmed;
-  if (trimmed.startsWith('<svg')) {
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
-  }
-  return trimmed;
 }
 
 const AdminMfaPage: React.FC = () => {

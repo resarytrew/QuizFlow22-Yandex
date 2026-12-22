@@ -1,39 +1,10 @@
-import {
-  createHashHistory,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
+import { RouterProvider } from '@tanstack/react-router';
+import { router } from './router';
+import { storeEvents } from '../../store/storeEvents';
 import { useEffect, useRef } from 'react';
-import { routeTree } from './routeTree';
 import { useAuthStore } from '../../store/useAuthStore';
-import { useEntitlementStore } from '../../store/useEntitlementStore';
 import { authClient } from '../../services/authClient';
 import type { RouterContext } from './routes/root';
-
-// ─── Router Instance ──────────────────────────────────────────────────────────
-//
-// Hash history (createHashHistory): URL = https://mykviz.ru/#/path
-// - не зависит от Yandex SPA fallback (ErrorDocument)
-// - все share-ссылки и redirect-ы остаются работоспособными
-// - в Phase B можно мигрировать на createBrowserHistory() + Yandex fallback
-
-export const router = createRouter({
-  routeTree,
-  history: createHashHistory(),
-  defaultPreload: 'intent',
-  defaultPreloadStaleTime: 0,
-  context: {
-    auth: { initialized: false, isAuthenticated: false, userId: null },
-  } satisfies RouterContext,
-});
-
-// ─── TypeScript Module Augmentation ──────────────────────────────────────────
-
-declare module '@tanstack/react-router' {
-  interface Register {
-    router: typeof router;
-  }
-}
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
@@ -42,7 +13,12 @@ export function AppRouter() {
   const authInitialized = useAuthStore((s) => s.authInitialized);
   const setUser = useAuthStore((s) => s.setUser);
   const setAuthInitialized = useAuthStore((s) => s.setAuthInitialized);
-  const didMountRouter = useRef(false);
+  const previousAccount = useRef<string | null | undefined>(undefined);
+  const initialAuth = useRef<{ revision: number; request: ReturnType<typeof authClient.me> } | null>(null);
+
+  useEffect(() => storeEvents.on('RETURN_HOME', () => {
+    void router.navigate({ to: '/', replace: true });
+  }), []);
 
   useEffect(() => {
     let isMounted = true;
@@ -50,17 +26,23 @@ export function AppRouter() {
       if (isMounted) setAuthInitialized(true);
     }, 4000);
 
-    void authClient.me()
+    // StrictMode replays the effect. Both subscriptions belong to the same
+    // lookup, even if a login or logout happened after the fallback rendered.
+    initialAuth.current ??= { revision: useAuthStore.getState().authRevision, request: authClient.me() };
+    const { revision, request } = initialAuth.current;
+    const isCurrent = () => isMounted && useAuthStore.getState().authRevision === revision;
+    void request
       .then(({ user: nextUser }) => {
-        if (!isMounted) return;
+        if (!isCurrent()) return;
+        window.clearTimeout(failSafe);
         setUser(nextUser);
         setAuthInitialized(true);
       })
       .catch((error) => {
-        if (isMounted) {
-          setUser(null);
-          setAuthInitialized(true);
-        }
+        if (!isCurrent()) return;
+        window.clearTimeout(failSafe);
+        setUser(null);
+        setAuthInitialized(true);
         if (import.meta.env.DEV && error?.status !== 401) console.warn('Auth initialization failed:', error);
       });
 
@@ -69,11 +51,6 @@ export function AppRouter() {
       window.clearTimeout(failSafe);
     };
   }, [setAuthInitialized, setUser]);
-
-  useEffect(() => {
-    if (user?.id) void useEntitlementStore.getState().refresh(user.id);
-    else useEntitlementStore.getState().reset();
-  }, [user?.id]);
 
   const context: RouterContext = {
     auth: {
@@ -84,15 +61,17 @@ export function AppRouter() {
   };
 
   useEffect(() => {
-    if (!authInitialized || !didMountRouter.current) return;
-    void router.invalidate();
+    if (!authInitialized) return;
+    const account = user?.id ?? null;
+    // RouterProvider loads the first route on mount. Invalidating that same
+    // request cancels its loader before the initial editor document is applied.
+    if (previousAccount.current !== undefined && previousAccount.current !== account) {
+      void router.invalidate();
+    }
+    previousAccount.current = account;
   }, [authInitialized, user]);
 
-  if (!authInitialized) {
-    return <RouterLoadingScreen />;
-  }
-
-  didMountRouter.current = true;
+  if (!authInitialized) return <RouterLoadingScreen />;
   return <RouterProvider router={router} context={context} />;
 }
 

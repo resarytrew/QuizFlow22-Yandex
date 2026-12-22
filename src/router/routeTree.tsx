@@ -42,12 +42,9 @@ import { Route as playQuizRoute } from './routes/playQuiz';
 import { Route as authConfirmRoute } from './routes/authConfirm';
 import { Route as authResetPasswordRoute } from './routes/authResetPassword';
 
-// Catch-all (404)
-import { Route as notFoundRoute } from './routes/notFound';
-
 // ─── Route Tree ───────────────────────────────────────────────────────────────
 // Legacy query compatibility lives in landingRoute so there is only one
-// route matching "/". notFoundRoute remains last.
+// route matching "/". The root route handles unmatched addresses.
 
 export const routeTree = rootRoute.addChildren([
   // Public surface
@@ -93,6 +90,4 @@ export const routeTree = rootRoute.addChildren([
     adminPromocodesRoute,
   ]),
 
-  // Catch-all (404) — ВСЕГДА последний
-  notFoundRoute,
 ]);

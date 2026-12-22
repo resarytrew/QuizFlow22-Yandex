@@ -75,6 +75,16 @@ describe('landing legacy redirects', () => {
     );
   });
 
+  it('passes the original order and plan through the legacy billing redirect', async () => {
+    const { Route, landingSearchSchema } = await import('../routes/landing');
+    const orderId = '550e8400-e29b-41d4-a716-446655440000';
+    const search = landingSearchSchema.parse({ status: 'pending', orderId, planId: 'pro' });
+    expect(() => (Route.options.beforeLoad as Function)({ search })).toThrow('redirect');
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: '/billing/return', search: { status: 'pending', orderId, planId: 'pro' }, replace: true,
+    });
+  });
+
   it('redirects /?page=guide to /guide', async () => {
     const { Route } = await import('../routes/landing');
 

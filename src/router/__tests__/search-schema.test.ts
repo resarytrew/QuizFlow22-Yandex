@@ -53,3 +53,27 @@ describe('router search schemas', () => {
     expect(() => landingSearchSchema.parse({ authModal: 'closed' })).toThrow();
   });
 });
+
+describe('query parameters parsed by TanStack Router', () => {
+  it('accepts numeric preview flags and step IDs in old player links', async () => {
+    const { defaultParseSearch } = await import('@tanstack/react-router');
+    const { playSearchSchema } = await import('../routes/playQuiz');
+    expect(playSearchSchema.parse(defaultParseSearch('?preview=1&startNodeId=42')))
+      .toEqual({ preview: true, startNodeId: '42' });
+    expect(playSearchSchema.parse(defaultParseSearch('?preview=0')).preview).toBe(false);
+    expect(() => playSearchSchema.parse(defaultParseSearch('?preview=1&preview=0'))).toThrow();
+    expect(() => playSearchSchema.parse({ startNodeId: {} })).toThrow();
+  });
+
+  it('keeps the billing parameters on both old and new links', async () => {
+    const { defaultParseSearch } = await import('@tanstack/react-router');
+    const { landingSearchSchema } = await import('../routes/landing');
+    const { billingReturnSearchSchema } = await import('../routes/billingReturn');
+    const search = defaultParseSearch('?status=pending&orderId=42&planId=pro&unknown=true');
+    for (const schema of [landingSearchSchema, billingReturnSearchSchema]) {
+      expect(schema.parse(search)).toEqual({ status: 'pending', orderId: '42', planId: 'pro' });
+      expect(() => schema.parse({ orderId: ['a', 'b'] })).toThrow();
+      expect(() => schema.parse({ orderId: Number.MAX_SAFE_INTEGER + 1 })).toThrow();
+    }
+  });
+});

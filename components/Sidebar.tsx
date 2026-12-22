@@ -6,8 +6,12 @@ import { useUIStore } from '../store/useUIStore';
 import { useEntitlementStore } from '../store/useEntitlementStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
 import { useAppNavigation } from '@/src/router/useAppNavigation';
-import { hasFeature } from './Paywall.tsx';
+import { hasFeature } from './planFeatures';
 import toast from 'react-hot-toast';
+import { useReactFlow, useStoreApi } from 'reactflow';
+import { useCanvasStore } from '../store/useCanvasStore';
+import { DEFAULT_H, DEFAULT_W } from './QuizEditor/constants';
+import { createNewNode } from './QuizEditor/createNewNode';
 import { writeDraggedNodeType } from './QuizEditor/nodeDragData';
 
 const ICONS: Record<string, React.ReactElement> = {
@@ -73,20 +77,19 @@ const FREQUENT_NODES: Array<{ type: CustomNodeType; label: string }> = [
   { type: CustomNodeType.Result, label: 'Результат' },
 ];
 
-const DraggableNode: React.FC<{ type: string; label: string }> = ({ type, label }) => {
+const DraggableNode: React.FC<{ type: CustomNodeType; label: string; onAdd: AddBlock }> = ({ type, label, onAdd }) => {
   const [isDragging, setIsDragging] = useState(false);
   const nav = useAppNavigation();
   const ent = useEntitlementStore((s) => s.entitlement);
-  const nodeType = type as CustomNodeType;
-  const locked = isProNode(nodeType) && !hasFeature(ent.plan, ent.features, 'unlimited_logic');
+  const locked = isProNode(type) && !hasFeature(ent.plan, ent.features, 'unlimited_logic');
 
-  const onDragStart = (event: React.DragEvent<HTMLDivElement>, nodeType: string) => {
+  const onDragStart = (event: React.DragEvent<HTMLButtonElement>, nodeType: CustomNodeType) => {
     if (locked) {
       event.preventDefault();
       toast.error('Эта нода доступна только в PRO', { duration: 2500 });
       return;
     }
-    writeDraggedNodeType(event.dataTransfer, nodeType as CustomNodeType);
+    writeDraggedNodeType(event.dataTransfer, nodeType);
     setIsDragging(true);
   };
 
@@ -97,12 +100,15 @@ const DraggableNode: React.FC<{ type: string; label: string }> = ({ type, label 
   const onClick = () => {
     if (locked) {
       nav.goToBilling();
+      return;
     }
+    onAdd(type);
   };
 
   return (
-    <div
-      className={`group relative flex min-h-[64px] flex-col items-center justify-center overflow-hidden rounded-xl border px-2 py-2 text-center cursor-${locked ? 'pointer' : 'move'} transition-all duration-200 ease-out backdrop-blur-sm ${
+    <button
+      type="button"
+      className={`group relative flex min-h-[64px] flex-col items-center justify-center overflow-hidden rounded-xl border px-2 py-2 text-center ${locked ? 'cursor-pointer' : 'cursor-grab'} transition-all duration-200 ease-out backdrop-blur-sm ${
         locked
           ? 'border-amber-200/80 bg-amber-50/50 hover:bg-amber-50 hover:border-amber-300'
           : `border-gray-200/60 bg-white/50 hover:bg-white ${
@@ -115,6 +121,7 @@ const DraggableNode: React.FC<{ type: string; label: string }> = ({ type, label 
       onDragEnd={onDragEnd}
       onClick={onClick}
       draggable={!locked}
+      aria-label={locked ? `${label} · доступно в PRO` : `Добавить блок «${label}»`}
       title={locked ? `${label} · доступно в PRO` : `Перетащите: ${label}`}
     >
       {locked && (
@@ -131,16 +138,18 @@ const DraggableNode: React.FC<{ type: string; label: string }> = ({ type, label 
       <span className={`relative text-[10px] font-bold uppercase leading-tight tracking-tight ${locked ? 'text-amber-800' : 'text-gray-600 group-hover:text-indigo-700'} transition-colors duration-200`}>
         {label}
       </span>
-    </div>
+    </button>
   );
 };
 
-// --- FIX: Defining explicit interface for CategorySection props to handle the 'key' prop correctly in the map function ---
+type AddBlock = (type: CustomNodeType) => void;
+
 interface CategorySectionProps {
   title: string; 
   nodes: Array<{ type: CustomNodeType; label: string }>; 
   isExpanded: boolean;
   onToggle: () => void;
+  onAdd: AddBlock;
 }
 
 // --- FIX: Changing CategorySection to use React.FC to properly handle property validation when used in lists ---
@@ -148,7 +157,8 @@ const CategorySection: React.FC<CategorySectionProps> = ({
   title, 
   nodes, 
   isExpanded, 
-  onToggle 
+  onToggle,
+  onAdd,
 }) => {
   return (
     <div className="mb-3">
@@ -178,6 +188,7 @@ const CategorySection: React.FC<CategorySectionProps> = ({
         <div className="mt-2 grid grid-cols-2 gap-2 animate-slide-down px-2">
           {nodes.map((node) => (
             <DraggableNode
+              onAdd={onAdd}
               key={node.type}
               type={node.type}
               label={node.label}
@@ -189,7 +200,40 @@ const CategorySection: React.FC<CategorySectionProps> = ({
   );
 };
 
-const Sidebar: React.FC = () => {
+const Sidebar: React.FC<{ onCanvas: () => void }> = ({ onCanvas }) => {
+  const flow = useReactFlow();
+  const store = useStoreApi();
+  const addBlock: AddBlock = type => {
+    const canvas = useCanvasStore.getState();
+    if (canvas.isCanvasLocked) {
+      toast.error('Сначала разблокируйте холст');
+      return;
+    }
+    const { width, height, transform: [tx, ty, zoom] } = store.getState();
+    if (!width || !height || !zoom) return;
+    const center = { x: (width / 2 - tx) / zoom, y: (height / 2 - ty) / zoom };
+    const position = { x: center.x - DEFAULT_W / 2, y: center.y - DEFAULT_H / 2 };
+    // Keep a tapped block clear of existing blocks, even inside a group.
+    const column = flow.getNodes().filter(n =>
+      n.position.x < position.x + DEFAULT_W + 16 && n.position.x + (n.width || DEFAULT_W) + 16 > position.x
+    ).sort((a,b) => a.position.y - b.position.y);
+    for (const node of column) {
+      const bottom = node.position.y + (node.height || DEFAULT_H) + 24;
+      if (node.position.y < position.y + DEFAULT_H + 24 && bottom > position.y) position.y = bottom;
+    }
+    const block = createNewNode(type, position);
+    canvas.addNode(block);
+    canvas.selectSingleNode(block.id);
+    useUIStore.getState().closeSettingsPanel();
+    onCanvas();
+    if ((position.y + DEFAULT_H) * zoom + ty > height - 90) {
+      // Programmatic moves do not always fire React Flow's onMoveEnd.
+      // Persist this exact transform before the first autosave changes routes.
+      const viewport = { x: tx, y: height / 2 - (position.y + DEFAULT_H / 2) * zoom, zoom };
+      flow.setViewport(viewport);
+      canvas.rememberViewport(viewport);
+    }
+  };
   const [isVarManagerOpen, setIsVarManagerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
@@ -275,7 +319,7 @@ const Sidebar: React.FC = () => {
         <div className="px-4 py-3 shrink-0 relative border-b border-slate-100/80 bg-white/45">
           <button
             type="button"
-            onClick={closeSidebar}
+            onClick={() => { closeSidebar(); onCanvas(); }}
             className="absolute top-3 right-3 z-10 p-1.5 rounded-lg bg-white/90 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
             aria-label="Закрыть панель элементов"
             title="Закрыть панель элементов"
@@ -326,12 +370,13 @@ const Sidebar: React.FC = () => {
                     Часто используемые
                   </h3>
                   <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-indigo-500">
-                    быстрый старт
+                    Нажмите или перетащите
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {frequentNodes.map((node) => (
                     <DraggableNode
+                      onAdd={addBlock}
                       key={`frequent-${node.type}`}
                       type={node.type}
                       label={node.label}
@@ -344,6 +389,7 @@ const Sidebar: React.FC = () => {
             {/* Added explicit type casting for entries to fix inference error on line 235 (CategorySection nodes prop) */}
             {(Object.entries(filteredCategories) as [string, Array<{ type: CustomNodeType; label: string }>][]).map(([category, categoryNodes]) => (
               <CategorySection
+                onAdd={addBlock}
                 key={category}
                 title={category}
                 nodes={categoryNodes}

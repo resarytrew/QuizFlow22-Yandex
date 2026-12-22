@@ -1,15 +1,13 @@
-import { createRoute, redirect } from '@tanstack/react-router';
-import { useEffect } from 'react';
-import { z } from 'zod';
+import { createRoute, redirect, lazyRouteComponent } from '@tanstack/react-router';
+import * as z from 'zod/mini';
+import { billingSearchFields } from '../search';
 import { Route as publicShellRoute } from './publicShell';
-import { useUIStore } from '../../../store/useUIStore';
-import LandingPage from '../../../components/LandingPage';
 
 export const landingSearchSchema = z.object({
-  play: z.string().optional(),
-  status: z.enum(['success', 'cancel', 'pending']).optional(),
-  page: z.string().optional(),
-  authModal: z.literal('open').optional(),
+  play: z.optional(z.string()),
+  ...billingSearchFields,
+  page: z.optional(z.string()),
+  authModal: z.optional(z.literal('open')),
 });
 
 const UUID_RE =
@@ -30,7 +28,7 @@ export const Route = createRoute({
     if (search.status) {
       throw redirect({
         to: '/billing/return',
-        search: { status: search.status },
+        search: { status: search.status, orderId: search.orderId, planId: search.planId },
         replace: true,
       });
     }
@@ -39,16 +37,5 @@ export const Route = createRoute({
     }
 
   },
-  component: LandingRoutePage,
+  component: lazyRouteComponent(() => import('./LandingRoutePage')),
 });
-
-function LandingRoutePage() {
-  const { authModal } = Route.useSearch();
-  const setAuthModalOpen = useUIStore((s) => s.setAuthModalOpen);
-
-  useEffect(() => {
-    if (authModal === 'open') setAuthModalOpen(true);
-  }, [authModal, setAuthModalOpen]);
-
-  return <LandingPage />;
-}

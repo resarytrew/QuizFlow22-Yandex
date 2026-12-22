@@ -109,3 +109,5 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
 storeEvents.on('QUIZ_LOADED', () => {
   useUIStore.setState({ isSettingsPanelVisible: false, isDesignModeActive: false, isScreenQuizModeActive: false, isPreviewModeActive: false, previewStartNodeId: null });
 });
+
+storeEvents.on('SIGNED_OUT', () => useUIStore.getState().reset());

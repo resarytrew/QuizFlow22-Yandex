@@ -1,3 +1,4 @@
+import { storeEvents } from './storeEvents';
 import { create } from 'zustand';
 import {
   fetchAdminOverview,
@@ -452,3 +453,5 @@ export const useAdminStore = create<AdminStoreState>((set, get) => ({
 
   reset: () => { grantKeys.clear(); set(initialState); },
 }));
+
+storeEvents.on('SIGNED_OUT', () => useAdminStore.getState().reset());

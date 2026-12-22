@@ -1,17 +1,22 @@
 import { createRoute, redirect, lazyRouteComponent } from '@tanstack/react-router';
 import { Route as editorShellRoute } from './editorShell';
-import { useQuizDataStore } from '../../../store/useQuizDataStore';
-import { useCanvasStore } from '../../../store/useCanvasStore';
 
 export const Route = createRoute({
   getParentRoute: () => editorShellRoute,
   path: '/editor',
+  preload: false,
   beforeLoad: ({ context }) => {
     if (!context.auth.isAuthenticated) {
       throw redirect({ to: '/' });
     }
   },
-  loader: () => {
+  loader: async ({ preload, abortController }) => {
+    if (preload) return;
+    const [{ useQuizDataStore }, { useCanvasStore }] = await Promise.all([
+      import('../../../store/useQuizDataStore'),
+      import('../../../store/useCanvasStore'),
+    ]);
+    if (abortController?.signal.aborted) return;
     const quizStore = useQuizDataStore.getState();
     const pendingTemplate = quizStore.pendingTemplate;
 
