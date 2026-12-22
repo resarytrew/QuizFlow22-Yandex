@@ -26,7 +26,7 @@ const BUCKET = !configuredBucket || configuredBucket === 'potok-quiz-assets'
 const PUBLIC_BASE_URL = (process.env.YANDEX_MEDIA_PUBLIC_BASE || `https://storage.yandexcloud.net/${BUCKET}`).replace(/\/+$/, '');
 
 export async function handler(event: any) {
-  const { httpMethod, headers, body } = event;
+  const { httpMethod, body } = event;
 
   if (httpMethod === 'OPTIONS') return handleCors(event);
 

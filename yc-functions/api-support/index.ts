@@ -4,7 +4,7 @@ import { query, queryOne, withTransaction } from '../_shared/db';
 import { corsHeaders, handleCors } from '../_shared/cors';
 
 export async function handler(event: any) {
-  const { httpMethod, headers, body, pathParameters } = event;
+  const { httpMethod, body, pathParameters } = event;
 
   if (httpMethod === 'OPTIONS') return handleCors(event);
 

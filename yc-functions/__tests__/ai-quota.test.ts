@@ -77,4 +77,23 @@ describe('AI quota reservation', () => {
     expect(db.query.mock.calls.some(([sql]) => sql.includes('window_start, feature'))).toBe(true);
   });
 
+  it.each(['null','{', '{}','{"prompt":" "}',JSON.stringify({prompt:'x'.repeat(24001)})])(
+    'rejects missing or invalid prompts before charging quota (#%#)', async body => {
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch',fetch);
+      const { handler } = await import('../api-ai-proxy');
+      expect((await handler({...event,body})).statusCode).toBe(400);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(db.rows.size).toBe(0);
+    }
+  );
+
+  it.each([{}, {choices:[]}, {choices:[{message:{content:'  '}}]}])(
+    'releases the reservation on an empty provider response (#%#)', async data => {
+      vi.stubGlobal('fetch',vi.fn(async () => Response.json(data)));
+      const { handler } = await import('../api-ai-proxy');
+      expect((await handler(event)).statusCode).toBe(500);
+      expect(db.rows.size).toBe(0);
+    }
+  );
 });

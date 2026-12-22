@@ -302,6 +302,17 @@ function oauthStateCookie(state: string, clear = false): string {
   return `${OAUTH_COOKIE}=${clear ? '' : encodeURIComponent(state)}; HttpOnly;${secure ? ' Secure;' : ''} SameSite=Lax; Path=/api/auth/yandex/callback; Max-Age=${clear ? 0 : 600}`;
 }
 
+function yandexCallbackUrl(event: Event): string {
+  // State and session cookies are host-only. Both OAuth requests must use
+  // the same public API host as the browser. Never echo a request header
+  // into the redirect URI or send the browser to a gateway-internal host.
+  const frontend = (process.env.FRONTEND_URL || 'https://mykviz.ru').replace(/\/$/, '');
+  const host = header(event, 'host')?.toLowerCase().replace(/:443$/, '');
+  const api = frontend === 'https://mykviz.ru' && host === 'api.mykviz.ru'
+    ? 'https://api.mykviz.ru' : frontend;
+  return api + '/api/auth/yandex/callback';
+}
+
 async function yandexStart(event: Event) {
   const clientId = process.env.YANDEX_OAUTH_CLIENT_ID;
   if (!clientId || !process.env.YANDEX_OAUTH_CLIENT_SECRET) fail('Вход через Яндекс пока не настроен.', 503);
@@ -311,7 +322,7 @@ async function yandexStart(event: Event) {
   const currentUser = await verifySession(event);
   await execute(`INSERT INTO public.auth_oauth_states (state_hash, verifier_encrypted, user_id, expires_at)
     VALUES ($1, $2, $3, now() + interval '10 minutes')`, [hashOpaqueToken(state), encryptSecret(verifier), currentUser?.id || null]);
-  const redirectUri = `${(process.env.FRONTEND_URL || 'https://mykviz.ru').replace(/\/$/, '')}/api/auth/yandex/callback`;
+  const redirectUri = yandexCallbackUrl(event);
   const url = new URL('https://oauth.yandex.com/authorize');
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', clientId);
@@ -339,7 +350,7 @@ async function yandexCallback(event: Event) {
   });
   if (!saved) return redirect(event, `${frontend}/#/auth/confirm?error=oauth_state`, [oauthStateCookie('', true)]);
 
-  const redirectUri = `${frontend}/api/auth/yandex/callback`;
+  const redirectUri = yandexCallbackUrl(event);
   const clientId = process.env.YANDEX_OAUTH_CLIENT_ID;
   const clientSecret = process.env.YANDEX_OAUTH_CLIENT_SECRET;
   if (!clientId || !clientSecret) return redirect(event, `${frontend}/#/auth/confirm?error=oauth_config`, [oauthStateCookie('', true)]);

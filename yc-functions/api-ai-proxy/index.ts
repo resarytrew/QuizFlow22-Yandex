@@ -24,7 +24,7 @@ type OpenRouterResponse = {
 };
 
 export async function handler(event: any) {
-  const { httpMethod, headers, body } = event;
+  const { httpMethod, body } = event;
 
   if (httpMethod === 'OPTIONS') return handleCors(event);
 
@@ -40,8 +40,9 @@ export async function handler(event: any) {
 
     await ensureUser(user.id, user.email);
 
-    const requestBody = JSON.parse(body || '{}');
-    const prompt = requestBody.prompt;
+    let requestBody;
+    try { requestBody = JSON.parse(body || '{}'); } catch { return badRequest('Invalid JSON'); }
+    const prompt = requestBody?.prompt;
     if (typeof prompt !== 'string' || prompt.trim().length === 0) {
       return badRequest('prompt is required');
     }
@@ -88,6 +89,7 @@ export async function handler(event: any) {
     }
 
     const response = await fetch(OPENROUTER_API_URL, {
+      signal: AbortSignal.timeout(45000),
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
@@ -99,13 +101,13 @@ export async function handler(event: any) {
     });
 
     if (!response.ok) {
-      const errText = await response.text();
-      console.error('[ai] OpenRouter error:', response.status, errText);
+      console.error('[ai] OpenRouter error:', response.status);
       return serverError('AI generation failed');
     }
 
     const result = (await response.json()) as OpenRouterResponse;
-    const content = result.choices?.[0]?.message?.content || '';
+    const content = result?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) return serverError('Empty AI response');
 
     completed = true;
     return ok({
@@ -116,7 +118,7 @@ export async function handler(event: any) {
     });
   } catch (error) {
     if (error instanceof AccountBlockedError) return { statusCode: 403, headers: corsHeaders(), body: JSON.stringify({ error: error.code }) };
-    console.error('AI proxy error:', error);
+    console.error('[ai] proxy error:', error instanceof Error ? error.name : 'unknown');
     return {
       statusCode: 500,
       headers: corsHeaders(),
