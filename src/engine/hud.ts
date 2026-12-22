@@ -1,24 +1,9 @@
 import { RENDERED_TYPES } from './constants';
-import { nodeById } from './indexing';
+import { edgesFrom, nodeById } from './indexing';
 import { getState } from './state';
 
 const RING_CIRCUMFERENCE = 125.66;
 const NAME_KEYS = ['playerName', 'player_name', 'userName', 'username', 'name', 'Имя', 'имя'];
-const NODE_MODE_LABELS: Readonly<Record<string, string>> = {
-  infoNode: 'Информация',
-  questionNode: 'Вопрос',
-  multipleChoiceNode: 'Множественный выбор',
-  matchingNode: 'Сопоставление',
-  timelineNode: 'Хронологическая последовательность',
-  textInputNode: 'Ввод текста',
-  collectInfoNode: 'Анкета участника',
-  allocatorNode: 'Распределение',
-  dialogueNode: 'Диалог',
-  timerNode: 'Задание на время',
-  feedbackNode: 'Комментарий',
-  resultNode: 'Итоги',
-};
-
 let lastProgress = -1;
 let lastAchievementCount = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -27,21 +12,46 @@ export function updateHUD(): void {
   const state = getState();
 
   updateScore(state.score);
-  updateProgress();
   updatePresentationContext();
   updateName();
   updateAchievements();
   updateVariables();
 }
 
+// The number of screens in a graph is not the length of a participant's route.
+// Count a known suffix without running conditions, mutating scores or visiting loops.
+function remainingSteps(start: string): number | null {
+  const visited = new Set<string>();
+  let id = start;
+  let count = 0;
+  while (nodeById[id] && !visited.has(id)) {
+    const node = nodeById[id];
+    if (node.type === 'resultNode') return count;
+    if (node.type === 'groupNode') return null;
+    visited.add(id);
+    const targets = node.type === 'goToNode' && node.data.targetNodeId
+      ? [node.data.targetNodeId]
+      : [...new Set((edgesFrom[id] ?? []).map(edge => edge.target))];
+    if (targets.length !== 1) {
+      // Multiple alternative final screens are a single remaining step.
+      return targets.length > 1 && targets.every(key => nodeById[key]?.type === 'resultNode')
+        ? count + 1 : null;
+    }
+    id = targets[0];
+    if (isRenderedNode(id)) count++;
+  }
+  return null;
+}
+
 function updatePresentationContext(): void {
-  const renderedNodes = Object.values(nodeById)
-    .filter((node) => (RENDERED_TYPES as readonly string[]).includes(node.type));
-  const currentNodeId = getState().currentNodeId;
-  const currentIndex = renderedNodes.findIndex((node) => node.id === currentNodeId);
-  const currentStep = currentIndex >= 0 ? currentIndex + 1 : 1;
-  const totalSteps = Math.max(1, renderedNodes.length);
-  const currentNode = currentIndex >= 0 ? renderedNodes[currentIndex] : undefined;
+  const state = getState();
+  const id = state.currentNodeId ?? '';
+  const currentNode = nodeById[id];
+  const currentStep = Math.max(1, state.path.filter(entry => isRenderedNode(entry.nodeId)).length);
+  const remaining = remainingSteps(id);
+  const totalSteps = remaining === null ? null : currentStep + remaining;
+  const label = totalSteps === null ? String(currentStep) : `${currentStep} из ${totalSteps}`;
+  updateProgress(currentStep, totalSteps);
 
   const currentStepEl = document.getElementById('quiz-step-current');
   const totalStepsEl = document.getElementById('quiz-step-total');
@@ -50,22 +60,23 @@ function updatePresentationContext(): void {
   const progressTrack = document.querySelector('.top-progress-track');
 
   if (currentStepEl) currentStepEl.textContent = String(currentStep);
-  if (totalStepsEl) totalStepsEl.textContent = String(totalSteps);
+  if (totalStepsEl) totalStepsEl.textContent = totalSteps === null ? '' : String(totalSteps);
 
   if (stepContainer instanceof HTMLElement) {
-    stepContainer.setAttribute('aria-label', `Шаг ${currentStep} из ${totalSteps}`);
+    stepContainer.setAttribute('aria-label', `Шаг ${label}`);
   }
   if (progress instanceof HTMLElement) {
-    progress.setAttribute('aria-label', `Прогресс прохождения: шаг ${currentStep} из ${totalSteps}`);
+    progress.setAttribute('aria-label', `Прогресс прохождения: шаг ${label}`);
   }
   if (progressTrack instanceof HTMLElement) {
-    const visibleSegments = Math.min(totalSteps, 8);
+    progressTrack.hidden = totalSteps === null;
+    const visibleSegments = Math.min(totalSteps ?? 1, 8);
     progressTrack.style.setProperty('--progress-step', `${100 / visibleSegments}%`);
   }
   if (currentNode) document.body.dataset.quizNodeType = currentNode.type;
 }
 
-function isRenderedNode(nodeId: string): boolean {
+export function isRenderedNode(nodeId: string): boolean {
   const node = nodeById[nodeId];
   return Boolean(node && (RENDERED_TYPES as readonly string[]).includes(node.type));
 }
@@ -74,29 +85,22 @@ function updateScore(score: number): void {
   const scoreEl = document.getElementById('hud-score');
   if (!scoreEl) return;
 
-  const current = parseInt(scoreEl.innerText, 10) || 0;
+  const current = parseInt(scoreEl.textContent ?? "", 10) || 0;
   if (current !== score) addPulse(scoreEl.closest('.stat-card') ?? scoreEl);
   animateValue(scoreEl, current, score, 500);
 }
 
-function updateProgress(): void {
-  const total = Object.values(nodeById)
-    .filter((node) => (RENDERED_TYPES as readonly string[]).includes(node.type))
-    .length;
-  const visited = new Set(
-    getState().path
-      .map((entry) => entry.nodeId)
-      .filter(isRenderedNode),
-  ).size;
-  const progress = total > 0 ? Math.min(100, Math.round((visited / total) * 100)) : 0;
-
+function updateProgress(step: number, total: number | null): void {
+  const progress = total === null ? 0 : step === total ? 100 : Math.min(99, Math.round(step / total * 100));
+  const unit = document.getElementById('progress-unit');
+  if (unit) unit.hidden = total === null;
   const topText = document.getElementById('progress-text');
   const sideText = document.getElementById('progress-text-sidebar');
   const topFill = document.getElementById('top-progress-fill');
   const ring = document.getElementById('progress-ring') as SVGCircleElement | null;
 
-  if (topText) topText.textContent = String(progress);
-  if (sideText) sideText.textContent = `${progress}%`;
+  if (topText) topText.textContent = total === null ? `Шаг ${step}` : String(progress);
+  if (sideText) sideText.textContent = total === null ? `Шаг ${step}` : `${progress}%`;
   if (topFill) topFill.style.width = `${progress}%`;
   if (ring) {
     const offset = RING_CIRCUMFERENCE - (RING_CIRCUMFERENCE * progress) / 100;

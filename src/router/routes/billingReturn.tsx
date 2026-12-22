@@ -1,14 +1,9 @@
 import { createRoute, lazyRouteComponent } from '@tanstack/react-router';
-import { z } from 'zod';
+import * as z from 'zod/mini';
+import { billingSearchFields } from '../search';
 import { Route as rootRoute } from './root';
 
-export const billingReturnSearchSchema = z.object({
-  status: z.enum(['success', 'cancel', 'pending']).optional(),
-  orderId: z.string().optional(),
-  planId: z.string().optional(),
-});
-
-export type BillingReturnSearch = z.infer<typeof billingReturnSearchSchema>;
+export const billingReturnSearchSchema = z.object(billingSearchFields);
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,

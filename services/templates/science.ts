@@ -1,3 +1,4 @@
+import { templateRuntime } from './runtime';
 const scienceTemplate = `
 <!DOCTYPE html>
 <html lang="ru">
@@ -7,8 +8,8 @@ const scienceTemplate = `
   <title>MARS_COLONY_VLAB_TERMINAL_V9.0</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-1C01FBF57751BC7AFA6B1546878C505950A9D7891C777D9B364E17BB4B070C7B45438DA7E8100CF3292F078EDD1B3E83" crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"></script>
+  <script async src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-HAH79XdRvHr6axVGh4xQWVCp14kcd32bNk4Xu0sHDHtFQ42n6BAM8ykvB47dGz6D" crossorigin="anonymous"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"></script>
 
   <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&family=Exo+2:wght@300;400;600;800&display=swap" rel="stylesheet">
 
@@ -539,14 +540,6 @@ const scienceTemplate = `
       color: #07101a;
       box-shadow: 0 0 34px rgba(51, 231, 255, 0.45);
       text-shadow: 2px 0 var(--c-accent), -2px 0 var(--c-success);
-      animation: rgb-shake 0.3s linear infinite;
-    }
-    @keyframes rgb-shake {
-      0% { transform: translate(0, 0); }
-      25% { transform: translate(1px, 1px); }
-      50% { transform: translate(0, 0); }
-      75% { transform: translate(-1px, -1px); }
-      100% { transform: translate(0, 0); }
     }
     .sci-btn.selected { background: var(--c-secondary); border-color: var(--c-secondary); color: #fff; }
 
@@ -1312,6 +1305,7 @@ const scienceTemplate = `
 
   <script>
     const quizData = %%QUIZ_DATA_INJECTION%%;
+    ${templateRuntime}
 
     const sfx = {
       click: new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'),
@@ -1326,7 +1320,7 @@ const scienceTemplate = `
     const game = {
       currentNodeId: null,
       score: 0,
-      variables: { playerName: 'Ученый' },
+      variables: {},
       temp: { matching: { pairs: [], left: null, right: null }, timeline: [] },
       typewriterTimer: null,
       audioVolume: 0.5,
@@ -1354,7 +1348,6 @@ const scienceTemplate = `
       rutubeOnMessage: null,
       bgWasPlayingBeforeVideo: false,
 
-      resultsApiBase: '',
       sessionId: null,
       pathData: [],
       isResultSaved: false,
@@ -1391,7 +1384,6 @@ const scienceTemplate = `
             document.addEventListener('click', () => { if (bgMusic.paused) bgMusic.play().catch(()=>{}); }, { once: true });
           }
 
-          this.resultsApiBase = (quizData.apiBaseUrl || '').replace(/\/$/, '');
 
           // Уникальный ID сессии
           if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -1462,6 +1454,7 @@ const scienceTemplate = `
           pct = Math.min(pct, 100);
         }
 
+        pct = quizData.nodes.find(n => n.id === this.currentNodeId)?.type === 'resultNode' ? 100 : Math.min(99, pct);
         progressBar.style.width = pct + '%';
         progressText.innerText = pct + '%';
       },
@@ -1626,62 +1619,6 @@ const scienceTemplate = `
           });
           if (this.pathData.length > 600) this.pathData.shift();
         } catch (e) {}
-      },
-
-      async saveResults(finalTitle) {
-        if (!this.resultsApiBase || !quizData.quizId || this.isResultSaved) return;
-
-        try {
-                    var participantName = this.variables.playerName || 'Ученый';
-
-          var payload = {
-            quiz_id: quizData.quizId,
-            session_id: this.sessionId,
-            score: this.score,
-            final_node_title: finalTitle || 'Завершено',
-            participant_name: participantName,
-            results_data: {
-              variables: this.variables,
-              achievements: this.achievements
-            },
-            path_data: this.pathData
-          };
-
-          var res = await fetch(this.resultsApiBase + '/results', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            keepalive: true
-          });
-
-          if (!res.ok) {
-            console.error('Save error:', res.status);
-
-            if (true) {
-
-              console.warn('Retrying without path_data...');
-              delete payload.path_data;
-              var res2 = await fetch(this.resultsApiBase + '/results', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-                keepalive: true
-              });
-              if (!res2.ok) {
-                console.error('Retry failed:', res2.status);
-              } else {
-                this.log('РЕЗУЛЬТАТЫ СОХРАНЕНЫ (РЕЗЕРВ)', 'SYS');
-                this.isResultSaved = true;
-              }
-            }
-          } else {
-            this.log('РЕЗУЛЬТАТЫ СОХРАНЕНЫ В БАЗУ', 'SYS');
-            this.isResultSaved = true;
-          }
-        } catch (e) {
-          console.error(e);
-          this.log('ОШИБКА СОХРАНЕНИЯ', 'ALERT');
-        }
       },
 
       initCommandLine() {
@@ -2229,26 +2166,10 @@ const scienceTemplate = `
           }
 
           case 'conditionNode': {
-            var rawVal = (this.variables[data.variable] != null ? this.variables[data.variable] : this.score);
-            var checkVal = Number(rawVal);
-            var compareVal = Number(data.value);
-            var res = false;
-
-            if (data.operator === 'eq') res = checkVal == compareVal;
-            else if (data.operator === 'neq') res = checkVal != compareVal;
-            else if (data.operator === 'gt') res = checkVal > compareVal;
-            else if (data.operator === 'gte') res = checkVal >= compareVal;
-            else if (data.operator === 'lt') res = checkVal < compareVal;
-            else if (data.operator === 'lte') res = checkVal <= compareVal;
-
-            var tEdge = quizData.edges.find(function (e) {
-              return e.source === node.id && e.sourceHandle === 'true';
-            });
-            var fEdge = quizData.edges.find(function (e) {
-              return e.source === node.id && e.sourceHandle === 'false';
-            });
-            if (res && tEdge) nextId = tEdge.target;
-            else if (!res && fEdge) nextId = fEdge.target;
+            var res = evaluateCondition(data, this);
+            var branch = quizBranch(node.id, res ? 'true' : 'false');
+            if (!branch) return;
+            nextId = advanceQuizEdge(branch);
 
             this.log(
               'ПРОВЕРКА: ' +
@@ -2319,10 +2240,7 @@ const scienceTemplate = `
 
           case 'scoreNode': {
             var oldScore = this.score;
-            var scoreVal = parseInt(data.value || 0, 10);
-            if (data.operation === 'add') this.score += scoreVal;
-            else if (data.operation === 'subtract') this.score -= scoreVal;
-            else this.score = scoreVal;
+            this.score = nextScore(this.score, data.operation ?? 'set', data.value);
 
             var delta = this.score - oldScore;
             if (delta !== 0) {
@@ -2342,7 +2260,7 @@ const scienceTemplate = `
             break;
         }
 
-        if (!nextId && edge) nextId = edge.target;
+        if (!nextId && edge) nextId = advanceQuizEdge(edge);
         if (nextId) this.processNode(nextId);
       },
 
@@ -2581,19 +2499,11 @@ const scienceTemplate = `
         const hasRequiredVideo = data.isRequiredWatch && rutubeId;
 
         if(type === 'resultNode') {
-          // Set progress to 100% on result
-          this.visitedInteractiveNodes = new Set(
-            quizData.nodes
-              .filter(n => ['questionNode', 'multipleChoiceNode', 'matchingNode', 'timelineNode', 'textInputNode', 'collectInfoNode', 'allocatorNode'].includes(n.type))
-              .map(n => n.id)
-          );
           this.updateProgressBar();
 
-          if (this.saveResults) {
-            this.saveResults(data.title || data.label || 'Финиш');
-          }
+          saveTemplateResult(this, data.title || data.label);
 
-          confetti({ particleCount: 200, spread: 100, origin: { y: 0.6 }, colors: ['#33e7ff', '#ff3b5c', '#ffffff', '#ff6a3d'] });
+          window.confetti?.({ particleCount: 200, spread: 100, origin: { y: 0.6 }, colors: ['#33e7ff', '#ff3b5c', '#ffffff', '#ff6a3d'] });
           this.playSfx('success');
 
           const container = document.createElement('div');
@@ -2741,8 +2651,8 @@ const scienceTemplate = `
                 if(selected.has(ans.id)) { selected.delete(ans.id); btn.classList.remove('selected'); }
                 else { selected.add(ans.id); btn.classList.add('selected'); }
               } else {
-                const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === ans.id) || quizData.edges.find(e => e.source === node.id);
-                if(edge) this.processNode(edge.target);
+                const edge = quizBranch(node.id, ans.id);
+                if(edge) this.processNode(advanceQuizEdge(edge));
               }
             };
             controls.appendChild(btn);
@@ -2753,12 +2663,8 @@ const scienceTemplate = `
             submit.className = 'sci-btn';
             submit.innerText = data.buttonText || 'ПОДТВЕРДИТЬ';
             submit.onclick = () => {
-              const correct = new Set(data.correctOptions || []);
-              const isOk = correct.size === selected.size && [...selected].every(id => correct.has(id));
-              this.playSfx(isOk ? 'success' : 'error');
-              const handle = isOk ? 'correct' : 'incorrect';
-              const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-              if(edge) this.processNode(edge.target);
+              const edge = quizMultiBranch(node, selected, ok => this.playSfx(ok ? 'success' : 'error'));
+              if(edge) this.processNode(advanceQuizEdge(edge));
             };
             controls.appendChild(submit);
           }
@@ -2767,6 +2673,7 @@ const scienceTemplate = `
         else if (type === 'textInputNode') {
           const input = document.createElement('input');
           input.className = 'sci-input';
+          input.setAttribute('aria-label', node.data.question || 'Ваш ответ');
           input.placeholder = 'ВВЕДИТЕ ДАННЫЕ...';
           controls.appendChild(input);
 
@@ -2774,13 +2681,11 @@ const scienceTemplate = `
           btn.className = 'sci-btn';
           btn.innerText = data.buttonText || 'ПРОВЕРИТЬ';
           btn.onclick = () => {
-            const val = input.value.trim().toLowerCase();
-            const key = (data.keyword || '').toLowerCase();
-            const isOk = val.includes(key);
+            const isOk = textAnswerMatches(data, input.value);
             this.playSfx(isOk ? 'success' : 'error');
             const handle = isOk ? 'correct' : 'incorrect';
-            const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-            if(edge) this.processNode(edge.target);
+            const edge = quizBranch(node.id, handle);
+            if(edge) this.processNode(advanceQuizEdge(edge));
           };
           controls.appendChild(btn);
         }
@@ -3000,10 +2905,9 @@ const scienceTemplate = `
 
             const handle = isOk ? 'correct' : 'incorrect';
             const edge =
-              quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) ||
-              quizData.edges.find(e => e.source === node.id);
+              quizBranch(node.id, handle);
 
-            if(edge) this.processNode(edge.target);
+            if(edge) this.processNode(advanceQuizEdge(edge));
           };
 
           actions.appendChild(resetBtn);
@@ -3065,8 +2969,8 @@ const scienceTemplate = `
             const isOk = JSON.stringify(current) === JSON.stringify(correctOrder);
             this.playSfx(isOk ? 'success' : 'error');
             const handle = isOk ? 'correct' : 'incorrect';
-            const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-            if(edge) this.processNode(edge.target);
+            const edge = quizBranch(node.id, handle);
+            if(edge) this.processNode(advanceQuizEdge(edge));
           };
           controls.appendChild(btn);
           showControls();
@@ -3100,7 +3004,7 @@ const scienceTemplate = `
           btn.onclick = () => {
             this.playSfx('click');
             const edge = quizData.edges.find(e => e.source === node.id);
-            if(edge) this.processNode(edge.target);
+            if(edge) this.processNode(advanceQuizEdge(edge));
           };
           controls.appendChild(btn);
         }
@@ -3121,7 +3025,7 @@ const scienceTemplate = `
           btn.onclick = () => {
             this.playSfx('click');
             const edge = quizData.edges.find(e => e.source === node.id);
-            if(edge) this.processNode(edge.target);
+            if(edge) this.processNode(advanceQuizEdge(edge));
           };
           controls.appendChild(btn);
         }
@@ -3133,7 +3037,7 @@ const scienceTemplate = `
           btn.onclick = () => {
             this.playSfx('click');
             const edge = quizData.edges.find(e => e.source === node.id);
-            if(edge) this.processNode(edge.target);
+            if(edge) this.processNode(advanceQuizEdge(edge));
           };
           controls.appendChild(btn);
         }
@@ -3141,12 +3045,12 @@ const scienceTemplate = `
         this.typewriter('node-text-' + node.id, this.processText(data.description || data.question || data.message || ''), showControls);
       },
 
-      get state() { return { variables: this.variables }; }
+      get state() { return this; }
     };
 
     window.game = game;
-    document.addEventListener('DOMContentLoaded', () => game.init());
-    window.onload = () => game.init();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => game.init(), {once:true});
+    else game.init();
   </script>
 </body>
 </html>

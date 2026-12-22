@@ -9,7 +9,7 @@ import { useEntitlementStore } from '../store/useEntitlementStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { createCheckout, cancelSubscription, BillingError } from '../services/billingService';
 import { redeemPromoCode } from '../services/billingService';
-import type { CheckoutPaymentMethod } from './billing/CheckoutModal';
+import type { CheckoutPaymentMethod } from '../services/billingService';
 import BillingPageBackground from './billing/BillingPageBackground';
 import PricingCard, { type BadgeKind } from './billing/PricingCard';
 import SubscriptionStatusBanner from './billing/SubscriptionStatusBanner';
@@ -21,7 +21,8 @@ import {
   HARDCODED_PRO_PLANS,
   type DerivedPlan,
 } from './billing/featureLabels';
-import type { PlanId } from '../types';
+import { api } from '../services/apiClient';
+import type { Payment, PlanId } from '../types';
 import { Link } from '@tanstack/react-router';
 
 const stagger = {
@@ -93,7 +94,7 @@ const BillingPage: React.FC = () => {
   const ent = useEntitlementStore((s) => s.entitlement);
   const sub = useEntitlementStore((s) => s.subscription);
   const plans = useEntitlementStore((s) => s.plans);
-  const payments = useEntitlementStore((s) => s.payments);
+  const [history, setHistory] = useState<{account: string; payments: Payment[] | null} | null>(null);
   const refresh = useEntitlementStore((s) => s.refresh);
   const session = useAuthStore((s) => s.session);
 
@@ -105,11 +106,17 @@ const BillingPage: React.FC = () => {
   const [promoError, setPromoError] = useState<string | null>(null);
   const [promoOk, setPromoOk] = useState(false);
 
+  const account = session?.user.id;
   useEffect(() => {
-    if (session?.user?.id) {
-      refresh(session.user.id);
-    }
-  }, [session, refresh]);
+    if (!account || !initialized || loading) return;
+    const controller = new AbortController();
+    void api.paymentHistory(controller.signal).then(payments => {
+      if (!controller.signal.aborted) setHistory({account,payments});
+    }).catch(() => {
+      if (!controller.signal.aborted) setHistory({account,payments:null});
+    });
+    return () => controller.abort();
+  }, [account, initialized, loading]);
 
   // Сборка всех тарифов: Free + (Monthly + Yearly из стора).
   const effectivePlans = plans.length > 0 ? plans : HARDCODED_PRO_PLANS;
@@ -130,7 +137,7 @@ const BillingPage: React.FC = () => {
     if (!checkoutPlan || checkoutPlan.id === 'free') return;
     setBusyPlanId(checkoutPlan.id);
     try {
-      const { confirmation_url } = await createCheckout(checkoutPlan.id as PlanId, paymentMethod);
+      const { confirmation_url } = await createCheckout(checkoutPlan.id as PlanId, paymentMethod, checkoutPlan.price_kopecks);
       if (confirmation_url) {
         window.location.href = confirmation_url;
       } else {
@@ -142,7 +149,11 @@ const BillingPage: React.FC = () => {
           error?: string;
           provider_message?: string | null;
         } | null;
-        if (e.status === 409 && body?.error === 'already_subscribed') {
+        if (e.status === 409 && body?.error === 'price_changed') {
+          setCheckoutPlan(null);
+          toast.error('Цена изменилась. Проверьте новую стоимость тарифа.');
+          if (account) await refresh(account);
+        } else if (e.status === 409 && body?.error === 'already_subscribed') {
           toast.error('У вас уже есть активная подписка');
         } else if (e.status === 400 && body?.error === 'user_email_required') {
           toast.error('Для оплаты нужен email в аккаунте. Войдите через почту или добавьте email в профиль.');
@@ -259,10 +270,16 @@ const BillingPage: React.FC = () => {
           </aside>
         </motion.section>
 
+        {ent.plan === 'pro' && (!sub || ent.source !== 'system') && ent.valid_until && (
+          <p className="mb-10 text-center">
+            Доступ PRO {ent.source === 'promo' ? 'по промокоду' : ent.source === 'admin' ? 'от администратора' : ''}
+            {' '}действует до {new Date(ent.valid_until).toLocaleDateString('ru-RU')}.
+          </p>
+        )}
         {ent.plan === 'pro' && sub && (
           <SubscriptionStatusBanner
             subscription={sub}
-            plans={plans}
+            plans={effectivePlans}
             onCancel={handleCancel}
             cancelling={cancelling}
           />
@@ -390,7 +407,11 @@ const BillingPage: React.FC = () => {
         </motion.div>
         </section>
 
-        <PaymentHistoryList payments={payments} />
+        {history && history.account === account
+          ? history.payments
+            ? <PaymentHistoryList payments={history.payments} />
+            : <p role="alert" className="text-center">Не удалось загрузить историю платежей.</p>
+          : <p role="status" className="text-center">Загружаем историю платежей…</p>}
 
         <footer className="mx-auto mt-14 max-w-[1180px] border-t border-stone-900/10 pt-7">
           <div className="mb-8 grid gap-5 rounded-[1.6rem_0.55rem_1.6rem_0.55rem] border border-stone-200

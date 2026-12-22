@@ -1,12 +1,40 @@
-import { AccountBlockedError } from '../_shared/auth';
-import { verifyAuth, ensureUser } from '../_shared/auth';
-import { query, queryOne } from '../_shared/db';
+import { AccountBlockedError, verifyAuth, ensureUser } from '../_shared/auth';
+import { playableSql, publishedPlayerSql, unlistedPlayerSql } from '../_shared/publication';
+import { quizPage } from './list';
+import { planLimits } from '../_shared/plans';
+import { query, queryOne, withTransaction } from '../_shared/db';
 import { corsHeaders, handleCors } from '../_shared/cors';
 
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+async function limitsFor(userId: string) {
+  const entitlement = await queryOne<{plan: string}>(
+    "SELECT public.get_effective_entitlement($1)->>'plan' AS plan", [userId]);
+  return planLimits(entitlement?.plan);
+}
+
+function parseMutation(body: string) {
+  try {
+    const value = typeof body === 'string' ? JSON.parse(body) : body;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const {name, visibility, quiz_data: doc, is_favorite: favorite} = value;
+    if (name !== undefined && typeof name !== 'string') return null;
+    if (visibility !== undefined && !['public','private','unlisted'].includes(visibility)) return null;
+    if (favorite !== undefined && typeof favorite !== 'boolean') return null;
+    if (doc !== undefined && (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
+        (doc.nodes !== undefined && !Array.isArray(doc.nodes)) ||
+        (doc.edges !== undefined && !Array.isArray(doc.edges)))) return null;
+    return value;
+  } catch { return null; }
+}
+
 export async function handler(event: any) {
-  const { httpMethod, headers, body, pathParameters, queryStringParameters } = event;
+  const { httpMethod, body, pathParameters, queryStringParameters } = event;
 
   if (httpMethod === 'OPTIONS') return handleCors(event);
+
+  if ((pathParameters?.id || httpMethod === 'PUT' || httpMethod === 'DELETE') &&
+      !uuid.test(pathParameters?.id ?? '')) return notFound();
 
   try {
     switch (httpMethod) {
@@ -35,71 +63,43 @@ export async function handler(event: any) {
 }
 
 async function listQuizzes(event: any, params: any) {
-  if (params?.public === 'true' || params?.public === true) {
-    const summary = params?.summary === 'true';
-    const dataSelect = summary ? `jsonb_build_object(
-      'description',published_quiz_data->'description','cover_image_url',published_quiz_data->'cover_image_url',
-      'templateId',published_quiz_data->'templateId','keywords',published_quiz_data->'keywords',
-      'passport',published_quiz_data->'passport','globalTimer',published_quiz_data->'globalTimer',
-      'nodes','[]'::jsonb,'edges','[]'::jsonb
-    ) AS quiz_data, true AS is_summary,
-    (SELECT count(*)::integer FROM jsonb_array_elements(CASE WHEN jsonb_typeof(published_quiz_data->'nodes')='array' THEN published_quiz_data->'nodes' ELSE '[]'::jsonb END) n
-      WHERE n->>'type' IN ('questionNode','multipleChoiceNode','textInputNode','matchingNode','timelineNode')) AS question_count` : 'published_quiz_data AS quiz_data';
-    const baseSelect = `SELECT id, published_name AS name, ${dataSelect}, created_at, published_at, visibility, is_favorite,
-                               (published_at IS NOT NULL) as is_published,
-                               published_quiz_data->>'description' as description,
-                               published_quiz_data->>'cover_image_url' as cover_image_url
-                        FROM public.quizzes
-                        WHERE visibility = 'public'
-                          AND deleted_at IS NULL`;
-    const rows = await query(
-      `${baseSelect}
-         AND published_quiz_data IS NOT NULL AND moderation_status NOT IN ('blocked','hidden','deleted')
-         ORDER BY published_at DESC NULLS LAST, created_at DESC
-         LIMIT 200`,
-    );
-
-    return ok(rows);
+  let owner: string | null = null;
+  if (String(params?.public) !== 'true') {
+    const user = await verifyAuth(event);
+    if (!user) return unauthorized();
+    await ensureUser(user.id, user.email);
+    owner = user.id;
   }
-
-  const user = await verifyAuth(event);
-  if (!user) return unauthorized();
-
-  await ensureUser(user.id, user.email);
-
-  const rows = await query(
-    `SELECT id, name, visibility, revision, (published_quiz_data IS NOT NULL) AS has_published_version, moderation_status, published_at, is_favorite, created_at, updated_at,
-            quiz_data->>'description' as description,
-            quiz_data->>'cover_image_url' as cover_image_url
-     FROM public.quizzes
-     WHERE user_id = $1 AND deleted_at IS NULL
-     ORDER BY updated_at DESC
-     LIMIT 100`,
-    [user.id],
-  );
-
-  return ok(rows);
+  const page = await quizPage(owner, params || {});
+  if (!page) return ok({ error: 'invalid_page' }, 400);
+  // Keep the array contract for older deployed clients.
+  return ok(params?.paged === 'true' ? page : page.items);
 }
 
 async function getQuiz(event: any, quizId: string) {
+  const player = event.queryStringParameters?.view === 'player';
+  const user = player ? null : await verifyAuth(event, { allowBlocked: true });
+  if (user) {
+    const owned = await queryOne(
+      'SELECT * FROM public.quizzes WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL',
+      [quizId, user.id],
+    );
+    if (owned) return ok({ ...owned, has_published_version: !!owned.published_quiz_data });
+  }
+
+  // Select visibility and content in the same statement. Even an authenticated
+  // owner opening a public URL should see precisely what a participant sees.
   const quiz = await queryOne(
-    `SELECT * FROM public.quizzes WHERE id = $1 AND deleted_at IS NULL`,
+    `SELECT id, visibility, created_at,
+        CASE WHEN visibility='public' THEN published_name ELSE name END AS name,
+        CASE WHEN visibility='public' THEN ${publishedPlayerSql} ELSE ${unlistedPlayerSql} END AS quiz_data,
+        CASE WHEN visibility='public' THEN published_at ELSE updated_at END AS updated_at
+     FROM public.quizzes WHERE id=$1 AND deleted_at IS NULL AND ${playableSql}`,
     [quizId],
   );
-
-  if (!quiz) return notFound();
-
-  const user = await verifyAuth(event, { allowBlocked: true });
-  if (user?.id === quiz.user_id) return ok({ ...quiz, has_published_version: !!quiz.published_quiz_data });
-  if (quiz.visibility === 'unlisted') {
-    const publicData = await queryOne('SELECT public.quiz_public_content(quiz_data) AS quiz_data FROM public.quizzes WHERE id=$1', [quizId]);
-    return ok({ id: quiz.id, name: quiz.name, quiz_data: publicData?.quiz_data,
-      visibility: quiz.visibility, created_at: quiz.created_at, updated_at: quiz.updated_at });
-  }
-  if (quiz.visibility === 'public' && quiz.published_quiz_data && !['blocked','hidden','deleted'].includes(quiz.moderation_status))
-    return ok({ id: quiz.id, name: quiz.published_name, quiz_data: quiz.published_quiz_data,
-      visibility: quiz.visibility, moderation_status: 'approved', created_at: quiz.created_at,
-      updated_at: quiz.published_at, published_at: quiz.published_at, is_published: true });
+  if (quiz?.visibility === 'unlisted') return ok(quiz);
+  if (quiz?.visibility === 'public') return ok({ ...quiz, published_at: quiz.updated_at,
+    moderation_status: 'approved', is_published: true });
   return notFound();
 }
 
@@ -109,23 +109,39 @@ async function createQuiz(event: any, body: string) {
 
   await ensureUser(user.id, user.email);
 
-  const { name, quiz_data, visibility } = JSON.parse(body);
+  const data = parseMutation(body);
+  if (!data) return ok({error:'invalid_quiz'}, 400);
+  const { name, quiz_data, visibility } = data;
 
-  const [quiz] = await query(
-    `INSERT INTO public.quizzes (user_id, name, quiz_data, visibility, moderation_status)
-     VALUES ($1, $2, $3, $4, 'unreviewed')
-     RETURNING *`,
-    [user.id, name || 'Без названия', quiz_data || {}, visibility || 'private'],
-  );
-
-  return ok(quiz, 201);
+  return withTransaction(async () => {
+    // Serialize all create, import and duplicate requests for the same account.
+    await query('SELECT id FROM public.users WHERE id=$1 FOR UPDATE', [user.id]);
+    const limits = await limitsFor(user.id);
+    if (visibility === 'unlisted' && !limits.unlisted) return ok({error:'visibility_requires_pro'}, 403);
+    const limit = limits.quizzes;
+    if (limit !== null) {
+      const count = await queryOne<{ total: number }>(
+        'SELECT count(*)::integer AS total FROM public.quizzes WHERE user_id=$1 AND deleted_at IS NULL', [user.id]);
+      if (count && count.total >= limit) return ok({error:'quiz_limit_reached',limit}, 403);
+    }
+    const [quiz] = await query(
+      `INSERT INTO public.quizzes (user_id, name, quiz_data, visibility, moderation_status)
+       VALUES ($1, $2, $3, $4, 'unreviewed') RETURNING *`,
+      [user.id, name || 'Без названия', quiz_data || {}, visibility || 'private'],
+    );
+    return ok(quiz, 201);
+  });
 }
 
 async function updateQuiz(event: any, quizId: string, body: string) {
   const user = await verifyAuth(event);
   if (!user) return unauthorized();
 
-  const updates = JSON.parse(body);
+  const updates = parseMutation(body);
+  if (!updates) return ok({error:'invalid_quiz'}, 400);
+  // Keep pre-existing unlisted links usable after a downgrade. The WHERE
+  // clause checks the current visibility atomically with the write.
+  const allowUnlisted = updates.visibility !== 'unlisted' || (await limitsFor(user.id)).unlisted;
   if (updates.expected_revision !== undefined && (!Number.isInteger(updates.expected_revision) || updates.expected_revision < 1)) {
     return ok({ error: 'invalid_revision' }, 400);
   }
@@ -139,16 +155,18 @@ async function updateQuiz(event: any, quizId: string, body: string) {
          updated_at = now()
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
        AND ($7::integer IS NULL OR revision = $7)
+       AND ($8::boolean OR visibility = 'unlisted')
      RETURNING *`,
     [
       quizId, user.id,
       updates.name, updates.quiz_data,
-      updates.visibility, updates.is_favorite, updates.expected_revision,
+      updates.visibility, updates.is_favorite, updates.expected_revision, allowUnlisted,
     ],
   );
 
   if (!quiz) {
-    const existing = await queryOne('SELECT id FROM public.quizzes WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL', [quizId,user.id]);
+    const existing = await queryOne('SELECT visibility FROM public.quizzes WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL', [quizId,user.id]);
+    if (existing && !allowUnlisted && existing.visibility !== 'unlisted') return ok({error:'visibility_requires_pro'},403);
     return existing ? ok({error:'revision_conflict'},409) : notFound();
   }
   return ok({ ...quiz, has_published_version: !!quiz.published_quiz_data });

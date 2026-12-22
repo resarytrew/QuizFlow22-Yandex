@@ -1,3 +1,4 @@
+import { createResultSender, sendQuizExit } from './resultSender.js';
 import { getState, markResultSaved, getTimeSince } from './state';
 
 // ===== SESSION =====
@@ -7,11 +8,16 @@ interface QuizConfig {
   apiBaseUrl?: string;
 }
 
+let completed = false;
+let sendResult: ReturnType<typeof createResultSender>;
 let quizConfig: QuizConfig = {};
 let sessionId: string | null = null;
 
 export function setQuizConfig(config: QuizConfig): void {
   quizConfig = config;
+  sessionId = null;
+  completed = false;
+  sendResult = createResultSender();
 }
 
 function getApiBase(): string | null {
@@ -36,7 +42,7 @@ export function saveResults(finalNodeTitle: string): void {
   const state = getState();
   if (!quizConfig.quizId || state.isResultSaved) return;
 
-  markResultSaved();
+  completed = true;
 
   const payload = {
     quiz_id: quizConfig.quizId,
@@ -52,22 +58,16 @@ export function saveResults(finalNodeTitle: string): void {
     time_spent_seconds: getTimeSince(state.startTime),
   };
 
-  const base = getApiBase();
-  if (!base) return;
-
-  fetch(`${base}/results`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    keepalive: true,
-  }).catch(() => {});
+  void sendResult(getApiBase(), payload, () => {
+    if (sessionId === payload.session_id) markResultSaved();
+  });
 }
 
-// ===== BEACON (beforeunload) =====
+// ===== BEACON (pagehide) =====
 
 export function sendAbandonmentBeacon(): void {
   const state = getState();
-  if (state.isResultSaved) return;
+  if (state.isResultSaved || completed || location.protocol === 'file:') return;
 
   const base = getApiBase();
   if (!base || !quizConfig.quizId) return;
@@ -82,14 +82,9 @@ export function sendAbandonmentBeacon(): void {
       abandoned: true,
       lastNodeId: state.currentNodeId,
     },
+    path_data: state.path,
     time_spent_seconds: getTimeSince(state.startTime),
   };
 
-  // sendBeacon — единственный надёжный способ при закрытии вкладки
-  if (navigator.sendBeacon) {
-    navigator.sendBeacon(
-      `${base}/results`,
-      JSON.stringify(payload),
-    );
-  }
+  sendQuizExit(base, payload);
 }

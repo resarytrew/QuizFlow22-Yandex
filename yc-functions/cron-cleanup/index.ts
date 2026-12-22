@@ -1,4 +1,4 @@
-import { query, execute } from '../_shared/db';
+import { queryOne, execute, withTransaction } from '../_shared/db';
 
 export async function handler() {
   console.log('[cron] starting cleanup...');
@@ -25,7 +25,7 @@ export async function handler() {
   const downgraded = await execute(
     `SELECT public.refresh_effective_entitlement(user_id) FROM public.entitlements`
   );
-  results.push(`entitlements_downgraded: ${downgraded}`);
+  results.push(`entitlements_refreshed: ${downgraded}`);
 
   // 4. Mark past_due subscriptions (period ended but not yet canceled)
   const markedPastDue = await execute(
@@ -37,13 +37,20 @@ export async function handler() {
   );
   results.push(`marked_past_due: ${markedPastDue}`);
 
-  // 5. Clean old quiz results (> 90 days, keep summary)
-  const oldResults = await execute(
-    `DELETE FROM public.quiz_results
-     WHERE created_at < now() - interval '90 days'
-       AND path_data IS NOT NULL`
-  );
-  results.push(`old_results_cleaned: ${oldResults}`);
+  // 5. Strip only the detailed path. The score, completion and session key stay intact.
+  const [oldResults, oldSessions] = await withTransaction(async () => {
+    const results = await execute(
+      `UPDATE public.quiz_results SET path_data = NULL
+       WHERE created_at < now() - interval '90 days' AND path_data IS NOT NULL`,
+    );
+    const sessions = await execute(
+      `UPDATE public.quiz_sessions SET path_data = NULL
+       WHERE COALESCE(completed_at, abandoned_at, created_at) < now() - interval '90 days'
+         AND path_data IS NOT NULL`,
+    );
+    return [results, sessions];
+  });
+  results.push(`result_paths_cleared: ${oldResults}`, `session_paths_cleared: ${oldSessions}`);
 
   // 6. Clean old webhook events (> 30 days)
   const oldWebhooks = await execute(
@@ -74,20 +81,22 @@ export async function handler() {
   );
   results.push(`auth_sessions_cleaned: ${expiredAuthSessions}`);
 
-  const expiredAuthArtifacts = await execute(
+  const expiredAuthArtifacts = await queryOne<{ total: number }>(
     `WITH deleted_codes AS (
        DELETE FROM public.auth_codes WHERE expires_at < now() - interval '1 day' RETURNING 1
      ), deleted_resets AS (
        DELETE FROM public.auth_reset_tokens WHERE expires_at < now() - interval '1 day' RETURNING 1
      ), deleted_states AS (
        DELETE FROM public.auth_oauth_states WHERE expires_at < now() - interval '1 day' RETURNING 1
-     ) SELECT count(*) FROM deleted_codes, deleted_resets, deleted_states`
-  ).catch(() => 0);
-  results.push(`auth_artifacts_cleaned: ${expiredAuthArtifacts}`);
+     ) SELECT ((SELECT count(*) FROM deleted_codes) +
+               (SELECT count(*) FROM deleted_resets) +
+               (SELECT count(*) FROM deleted_states))::int AS total`
+  );
+  results.push(`auth_artifacts_cleaned: ${expiredAuthArtifacts!.total}`);
 
   const oldAuthLimits = await execute(
     `DELETE FROM public.auth_rate_limits WHERE updated_at < now() - interval '1 day'`
-  ).catch(() => 0);
+  );
   results.push(`auth_rate_limits_cleaned: ${oldAuthLimits}`);
 
   console.log('[cron] cleanup results:', results.join(', '));

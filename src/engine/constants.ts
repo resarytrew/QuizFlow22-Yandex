@@ -1,9 +1,6 @@
 export const MAX_LOGIC_CHAIN = 100;
 export const MAX_PATH_LENGTH = 1000;
 export const MAX_RESOLVE_DEPTH = 20;
-export const ANIMATION_FRAME_RATE = 16; // ms
-export const DEBOUNCE_SAVE = 500;
-
 export const INTERACTIVE_TYPES = [
   'questionNode', 'multipleChoiceNode', 'matchingNode',
   'timelineNode', 'textInputNode', 'collectInfoNode', 'allocatorNode',

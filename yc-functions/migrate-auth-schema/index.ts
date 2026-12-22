@@ -1,3 +1,4 @@
+import { postgresSsl } from '../_shared/postgres-ssl.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from 'pg';
@@ -14,7 +15,7 @@ export async function handler() {
     database: process.env.PG_DATABASE,
     user: process.env.PG_USER,
     password: process.env.PG_PASSWORD,
-    ssl: process.env.PG_CA_CERT ? { rejectUnauthorized: true, ca: process.env.PG_CA_CERT } : { rejectUnauthorized: false },
+    ssl: postgresSsl(process.env),
     connectionTimeoutMillis: 15_000,
   });
   await client.connect();

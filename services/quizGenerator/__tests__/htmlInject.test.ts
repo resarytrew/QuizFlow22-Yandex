@@ -1,77 +1,38 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, expect, it } from 'vitest';
+import { injectAfterHeadOpen, injectBeforeBodyClose, injectBeforeHeadClose } from '../htmlInject';
+import { renderTemplate } from '../renderTemplate';
 
-// Local lightweight implementations to avoid importing unavailable modules
-let _score = 0;
-export function resetState() {
-  _score = 0;
-}
-export function updateScore(action: string, value: number) {
-  if (action === "set") _score = value;
-}
-export function updateHUD() {
-  const el = document.getElementById("hud-score");
-  if (!el) return;
-
-  const current = parseInt(el.textContent || "0", 10);
-  const target = _score;
-  if (current === target) return;
-
-  window.requestAnimationFrame(() => {
-    el.textContent = String(target);
-  });
-}
-
-describe("hud", () => {
-  beforeEach(() => {
-    resetState();
-    document.body.innerHTML = "";
+const literal = "$& $$ $1 $\x60 $'";
+describe('HTML insertion', () => {
+  it('keeps attributes, case and replacement symbols', () => {
+    const html = '<HEAD lang="ru"></HEAD><body></BODY>';
+    expect(injectAfterHeadOpen(html, literal)).toBe(`<HEAD lang="ru">\n${literal}</HEAD><body></BODY>`);
+    expect(injectBeforeHeadClose(html, literal)).toBe(`<HEAD lang="ru">${literal}\n</HEAD><body></BODY>`);
+    expect(injectBeforeBodyClose(html, literal)).toBe(`<HEAD lang="ru"></HEAD><body>${literal}\n</BODY>`);
   });
 
-  it("does nothing when hud-score element is missing", () => {
-    expect(() => updateHUD()).not.toThrow();
+  it('does not confuse a header with the document head', () => {
+    expect(injectAfterHeadOpen('<header>title</header>', 'A')).toBe('A\n<header>title</header>');
+    expect(injectBeforeHeadClose('<head><body>', 'B')).toBe('<head>\nB<body>');
+    expect(injectBeforeBodyClose('<body></html>', 'C')).toBe('<body>C\n</html>');
+    expect(injectBeforeBodyClose('text', 'D')).toBe('text\nD');
   });
 
-  it("updates score display", () => {
-    document.body.innerHTML = '<span id="hud-score">0</span>';
-    updateScore("set", 42);
-
-    updateHUD();
-
-    // animateValue uses requestAnimationFrame, so final value
-    // may not be set synchronously. Check that it was called.
-    // For synchronous check, we'd need to mock rAF.
-    const el = document.getElementById("hud-score")!;
-    expect(el).toBeDefined();
+  it('skips closing tags inside bundled code and preserves Unicode offsets', () => {
+    const script = '<script>const text = "İ</body></html>"</script>';
+    expect(injectBeforeBodyClose(script + '</body></html>', literal))
+      .toBe(`${script}${literal}\n</body></html>`);
   });
 
-  it("animates from current displayed value", async () => {
-    document.body.innerHTML = '<span id="hud-score">10</span>';
-    updateScore("set", 50);
-
-    // Mock requestAnimationFrame to execute synchronously
-    const rafSpy = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((cb) => {
-        cb(performance.now() + 1000); // Jump to end
-        return 0;
-      });
-
-    updateHUD();
-
-    const el = document.getElementById("hud-score")!;
-    expect(parseInt(el.textContent!, 10)).toBe(50);
-
-    rafSpy.mockRestore();
-  });
-
-  it("does not animate when value unchanged", () => {
-    document.body.innerHTML = '<span id="hud-score">42</span>';
-    updateScore("set", 42);
-
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame");
-    updateHUD();
-
-    expect(rafSpy).not.toHaveBeenCalled();
-    rafSpy.mockRestore();
+  it.each([true, false])('never expands placeholders inside user data (preview %s)', preview => {
+    const data = JSON.stringify({ title: literal + ' %%QUIZ_SCRIPT%% %%QUIZ_DATA_INJECTION%%' });
+    for (const template of [
+      '<body><script>%%QUIZ_SCRIPT%%</script></body>',
+      '<body><script type="application/json">%%QUIZ_DATA_INJECTION%%</script><script>%%QUIZ_SCRIPT%%</script></body>',
+    ]) {
+      const html = renderTemplate(template, data, 'const engine = true;', { preview });
+      expect(html).toContain(data);
+      expect(html.split(preview ? 'type="module"' : 'const engine = true;')).toHaveLength(2);
+    }
   });
 });

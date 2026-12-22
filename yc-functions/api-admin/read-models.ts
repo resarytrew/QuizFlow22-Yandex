@@ -7,7 +7,7 @@ export async function handleStats(ctx: AdminStaffContext) {
     "SELECT COUNT(*) as count FROM public.quizzes WHERE deleted_at IS NULL",
   );
   const [resultCount] = await query(
-    "SELECT COUNT(*) as count FROM public.quiz_results",
+    "SELECT COUNT(*) as count FROM public.quiz_results WHERE (results_data->'abandoned') IS DISTINCT FROM 'true'::jsonb",
   );
   const [proCount] = await query(
     `SELECT COUNT(*) as count FROM public.subscriptions WHERE status = 'active'`,
@@ -45,7 +45,7 @@ export async function handleDashboard(ctx: AdminStaffContext) {
     [sevenDaysAgo.toISOString()],
   );
   const [results7d] = await query(
-    `SELECT COUNT(*) as count FROM public.quiz_results WHERE created_at >= $1`,
+    `SELECT COUNT(*) as count FROM public.quiz_results WHERE (results_data->'abandoned') IS DISTINCT FROM 'true'::jsonb AND created_at >= $1`,
     [sevenDaysAgo.toISOString()],
   );
   const [revenue30d] = await query(
@@ -97,10 +97,10 @@ export async function handleOverview(ctx: AdminStaffContext) {
     `SELECT COUNT(*) as count FROM public.entitlements WHERE source = 'admin' AND valid_until > now()`,
   );
   const [completionsTotal] = await query(
-    `SELECT COUNT(*) as count FROM public.quiz_results`,
+    `SELECT COUNT(*) as count FROM public.quiz_results WHERE (results_data->'abandoned') IS DISTINCT FROM 'true'::jsonb`,
   );
   const [completions24h] = await query(
-    `SELECT COUNT(*) as count FROM public.quiz_results WHERE created_at >= now() - interval '24 hours'`,
+    `SELECT COUNT(*) as count FROM public.quiz_results WHERE (results_data->'abandoned') IS DISTINCT FROM 'true'::jsonb AND created_at >= now() - interval '24 hours'`,
   );
   const [reportsOpen] = await query(
     `SELECT COUNT(*) as count FROM public.quiz_reports WHERE status NOT IN ('closed', 'rejected')`,
@@ -163,7 +163,7 @@ export async function handleOverview(ctx: AdminStaffContext) {
     trend_7d: await query(`SELECT to_char(d,'YYYY-MM-DD') AS date,
       (SELECT count(*)::int FROM public.users WHERE created_at>=d AND created_at<d+interval '1 day') AS users,
       (SELECT count(*)::int FROM public.quizzes WHERE created_at>=d AND created_at<d+interval '1 day') AS quizzes,
-      (SELECT count(*)::int FROM public.quiz_results WHERE created_at>=d AND created_at<d+interval '1 day') AS completions
+      (SELECT count(*)::int FROM public.quiz_results WHERE (results_data->'abandoned') IS DISTINCT FROM 'true'::jsonb AND created_at>=d AND created_at<d+interval '1 day') AS completions
       FROM generate_series(date_trunc('day',now())-interval '6 days',date_trunc('day',now()),interval '1 day') d`),
     breakdown: {
       quizzes_by_visibility: visibility,

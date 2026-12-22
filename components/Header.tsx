@@ -7,7 +7,7 @@ import { EditorSaveStatus } from "./header/EditorSaveStatus";
 import { useAppNavigation } from "@/src/router/useAppNavigation";
 import PlanBadge from "./PlanBadge.tsx";
 import { useEntitlementStore } from "../store/useEntitlementStore";
-import { hasFeature } from "./Paywall.tsx";
+import { hasFeature } from "./planFeatures";
 import { useHeaderController } from "./header/useHeaderController";
 import { HeaderModals } from "./header/HeaderModals";
 import { HeaderSaveControls } from "./header/HeaderSaveControls";

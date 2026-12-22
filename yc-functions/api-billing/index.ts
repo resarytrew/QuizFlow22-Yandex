@@ -1,20 +1,18 @@
+import { planLimits } from '../_shared/plans';
 import { applyConfirmedPayment } from '../_shared/payment-application';
 import { reconcileUserPayments } from '../_shared/payment-reconciliation';
 import { AccountBlockedError } from '../_shared/auth';
 import { verifyAuth, ensureUser } from '../_shared/auth';
 import { query, queryOne, withTransaction } from '../_shared/db';
 import { corsHeaders, handleCors } from '../_shared/cors';
-import { getYookassaPayment, isYookassaIp, getClientIp, timingSafeEqual } from '../_shared/yookassa';
+import { getYookassaPayment, isYookassaIp, getClientIp, timingSafeEqual, yookassaAuthHeader } from '../_shared/yookassa';
 import { randomUUID } from 'node:crypto';
 
-const YOOKASSA_SHOP_ID = process.env.YOOKASSA_SHOP_ID || '';
-const YOOKASSA_SECRET_KEY = process.env.YOOKASSA_SECRET_KEY || '';
 const YOOKASSA_API = 'https://api.yookassa.ru/v3';
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://mykviz.ru';
-const BILLING_WEBHOOK_SECRET = process.env.BILLING_WEBHOOK_SECRET || '';
 
 export async function handler(event: any) {
-  const { httpMethod, headers, body, pathParameters } = event;
+  const { httpMethod, body, pathParameters } = event;
 
   if (httpMethod === 'OPTIONS') return handleCors(event);
 
@@ -32,6 +30,24 @@ export async function handler(event: any) {
     await ensureUser(user.id, user.email);
 
     switch (pathParameters?.action) {
+      case 'payment-status': {
+        let orderId;
+        try { orderId = JSON.parse(body)?.order_id; } catch { return badRequest('Invalid JSON'); }
+        if (typeof orderId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(orderId)) {
+          return badRequest('Invalid order');
+        }
+        const payment = await queryOne(
+          `SELECT p.status, EXISTS (
+            SELECT 1 FROM public.payment_applications a WHERE a.payment_id = p.id
+          ) AS applied FROM public.payments p WHERE p.id = $1 AND p.user_id = $2`,
+          [orderId, user.id],
+        );
+        return payment ? ok(payment) : notFound();
+      }
+      case 'payment-history':
+        return ok(await query(
+          `SELECT id,plan_id,status,amount_kopecks,currency,created_at,receipt_url,description
+             FROM public.payments WHERE user_id=$1 ORDER BY created_at DESC,id DESC`, [user.id]));
       case 'create-checkout':
         return await createCheckout(body, user);
       case 'get-entitlement':
@@ -55,33 +71,38 @@ export async function handler(event: any) {
 async function getEntitlement(user: any) {
   await reconcileUserPayments(user.id);
   const [row] = await query(
-    `SELECT public.get_effective_entitlement($1::uuid) as entitlement`,
+    `SELECT public.get_effective_entitlement($1::uuid) AS entitlement,
+            (SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'price_kopecks',price_kopecks,
+              'currency','RUB','period',CASE WHEN period='yearly' THEN 'year' ELSE 'month' END,
+              'features',features) ORDER BY id)
+              FROM public.plans WHERE id IN ('pro_monthly','pro_yearly')) AS plans,
+            (SELECT jsonb_build_object('id',id,'plan_id',plan_id,'status',status,
+              'current_period_start',current_period_start,'current_period_end',current_period_end,
+              'cancel_at_period_end',cancel_at_period_end,'canceled_at',canceled_at)
+              FROM public.subscriptions WHERE user_id=$1 AND status IN ('active','canceled')
+                AND current_period_end>now() ORDER BY current_period_end DESC LIMIT 1) AS subscription`,
     [user.id],
   );
 
-  const entitlement = row?.entitlement || {
-    plan: 'free',
-    features: {
-      max_quizzes: 3,
-      ai_tier: 'basic',
-      hide_branding: false,
-      premium_templates: false,
-      unlimited_logic: false,
-    },
-  };
-
+  const entitlement = row?.entitlement || {};
   const rawPlan = String(entitlement.plan || 'free');
-  const isPro = rawPlan === 'pro' || rawPlan.startsWith('pro_');
-  const features = entitlement.features || {};
-  const aiTier = features.ai_tier || (isPro ? 'advanced' : 'basic');
+  const limits = planLimits(rawPlan);
+  const isPro = limits.quizzes === null;
+  const features = { hide_branding: isPro, premium_templates: isPro, unlimited_logic: isPro,
+    ...entitlement.features, max_quizzes: limits.quizzes, ai_tier: limits.aiTier };
 
   return ok({
+    source: entitlement.source ?? 'system',
+    subscription: row?.subscription ?? null,
+    plans: (row?.plans ?? []).map((p: {features: Record<string,unknown>}) => ({
+      ...p, features: {...p.features, ai_tier: planLimits('pro').aiTier, max_quizzes: planLimits('pro').quizzes},
+    })),
     tier: isPro ? 'pro' : 'free',
     plan: isPro ? 'pro' : 'free',
     plan_id: isPro ? (entitlement.plan_id || rawPlan) : 'free',
     status: isPro ? 'active' : 'free',
-    quizzes_limit: features.max_quizzes ?? (isPro ? null : 3),
-    ai_questions_limit: aiTier === 'premium' ? 500 : aiTier === 'advanced' ? 200 : 5,
+    quizzes_limit: limits.quizzes,
+    ai_questions_limit: limits.dailyAI,
     has_media_upload: isPro || Boolean(features.hide_branding || features.has_media_upload),
     current_period_end: entitlement.valid_until || null,
     cancel_at_period_end: Boolean(entitlement.cancel_at_period_end),
@@ -90,7 +111,10 @@ async function getEntitlement(user: any) {
 }
 
 async function createCheckout(body: string, user: any) {
-  const { plan } = JSON.parse(body);
+  let request;
+  try { request = JSON.parse(body); } catch { return badRequest('Invalid JSON'); }
+  const { plan, payment_method = 'any', expected_price_kopecks } = request ?? {};
+  if (!['sbp','any'].includes(payment_method)) return badRequest('Invalid payment method');
   if (!plan || !['monthly', 'yearly'].includes(plan)) {
     return badRequest('plan must be monthly or yearly');
   }
@@ -101,16 +125,23 @@ async function createCheckout(body: string, user: any) {
   );
   if (!planRow) return badRequest('Plan not found');
 
+  if (expected_price_kopecks !== undefined && expected_price_kopecks !== planRow.price_kopecks) {
+    return {statusCode:409, headers:{...corsHeaders(),'Content-Type':'application/json'},
+      body:JSON.stringify({error:'price_changed'})};
+  }
   const amount = (planRow.price_kopecks / 100).toFixed(2);
   const description = plan === 'monthly' ? 'PRO подписка QuizFlow (месяц)' : 'PRO подписка QuizFlow (год)';
 
+  const orderId = randomUUID();
   const idempotenceKey = randomUUID();
-  const auth = Buffer.from(`${YOOKASSA_SHOP_ID}:${YOOKASSA_SECRET_KEY}`).toString('base64');
+  const auth = yookassaAuthHeader();
+  if (!auth) return providerUnavailable();
 
   const paymentBody = {
     amount: { value: amount, currency: 'RUB' },
     capture: true,
-    confirmation: { type: 'redirect', return_url: `${FRONTEND_URL}/billing/return` },
+    ...(payment_method === 'sbp' ? {payment_method_data:{type:'sbp'}} : {}),
+    confirmation: { type: 'redirect', return_url: new URL(`/#/billing/return?orderId=${orderId}`, FRONTEND_URL).href },
     description,
     metadata: { user_id: user.id, plan_id: `pro_${plan}` },
   };
@@ -118,10 +149,11 @@ async function createCheckout(body: string, user: any) {
   let res: Response;
   try {
     res = await fetch(`${YOOKASSA_API}/payments`, {
+      signal: AbortSignal.timeout(10000),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Basic ${auth}`,
+        Authorization: auth,
         'Idempotence-Key': idempotenceKey,
       },
       body: JSON.stringify(paymentBody),
@@ -132,17 +164,18 @@ async function createCheckout(body: string, user: any) {
   }
 
   if (!res.ok) {
-    const text = await res.text();
-    console.error('[billing] yookassa error:', res.status, text);
+    console.error('[billing] yookassa error:', res.status);
     return serverError('Payment creation failed');
   }
 
   const payment = await res.json() as { id: string; confirmation?: { confirmation_url?: string } };
 
+  if (!payment.id || !payment.confirmation?.confirmation_url) return serverError('Incomplete payment response');
+
   await query(
-    `INSERT INTO public.payments (user_id, plan_id, amount_kopecks, status, provider_payment_id, description, currency)
-     VALUES ($1, $2, $3, 'pending', $4, $5, 'RUB')`,
-    [user.id, planRow.id, planRow.price_kopecks, payment.id, description],
+    `INSERT INTO public.payments (user_id, plan_id, amount_kopecks, status, provider_payment_id, description, currency, id, idempotence_key)
+     VALUES ($1, $2, $3, 'pending', $4, $5, 'RUB', $6, $7)`,
+    [user.id, planRow.id, planRow.price_kopecks, payment.id, description, orderId, idempotenceKey],
   );
 
   return ok({
@@ -164,18 +197,21 @@ async function cancelSubscription(user: any) {
   if (!sub) return badRequest('No active subscription');
 
   if (sub.provider_subscription_id) {
-    const auth = Buffer.from(`${YOOKASSA_SHOP_ID}:${YOOKASSA_SECRET_KEY}`).toString('base64');
+    const auth = yookassaAuthHeader();
+    if (!auth) return providerUnavailable();
     try {
-      await fetch(`${YOOKASSA_API}/subscriptions/${sub.provider_subscription_id}/cancel`, {
+      const cancellation = await fetch(`${YOOKASSA_API}/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, {
+        signal: AbortSignal.timeout(10000),
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Basic ${auth}`,
-          'Idempotence-Key': crypto.randomUUID(),
+          Authorization: auth,
+          'Idempotence-Key': randomUUID(),
         },
       });
-    } catch (err) {
-      console.error('[billing] cancel subscription error:', (err as Error).message);
+      if (!cancellation.ok) return serverError('Subscription cancellation failed');
+    } catch {
+      return serverError('Payment provider unavailable');
     }
   }
 
@@ -186,6 +222,7 @@ async function cancelSubscription(user: any) {
     [sub.id],
   );
 
+  await query('SELECT public.refresh_effective_entitlement($1)', [user.id]);
   return ok({
     ok: true,
     current_period_end: sub.current_period_end,
@@ -197,12 +234,13 @@ async function handleWebhook(event: any, body: string) {
   const clientIp = getClientIp(event);
 
   // Layer 1: Shared secret verification
-  if (BILLING_WEBHOOK_SECRET) {
+  const webhookSecret = process.env.BILLING_WEBHOOK_SECRET;
+  if (webhookSecret) {
     // API Gateway supplies a relative URL; URL(input) alone throws before
     // validation and turns every notification into a gateway 502.
     const url = new URL(event.url || '/', 'https://billing.internal');
     const gotKey = event.queryStringParameters?.key || url.searchParams.get('key') || '';
-    if (!timingSafeEqual(gotKey, BILLING_WEBHOOK_SECRET)) {
+    if (!timingSafeEqual(gotKey, webhookSecret)) {
       console.warn('[webhook] secret mismatch from', clientIp);
       return { statusCode: 403, headers: corsHeaders(), body: JSON.stringify({ error: 'forbidden' }) };
     }
@@ -215,20 +253,22 @@ async function handleWebhook(event: any, body: string) {
   }
 
   // Layer 3: Body size cap (32 KB)
-  if (body.length > 32 * 1024) {
+  if (typeof body !== 'string') return badRequest('Invalid JSON');
+  if (Buffer.byteLength(body) > 32 * 1024) {
     return { statusCode: 413, headers: corsHeaders(), body: JSON.stringify({ error: 'payload_too_large' }) };
   }
 
   // Layer 4: JSON shape validation
   let payload: any;
   try { payload = JSON.parse(body); } catch { return badRequest('Invalid JSON'); }
-  if (payload.type !== 'notification' || !payload.event) {
+  if (payload?.type !== 'notification' || typeof payload.event !== 'string' || !payload.event) {
     return badRequest('not_a_notification');
   }
-  if (!payload.object?.id) {
+  if (typeof payload.object?.id !== 'string' || !payload.object.id.trim()) {
     return badRequest('missing_object_id');
   }
 
+  if (!yookassaAuthHeader()) return providerUnavailable();
   const externalId = payload.object.id;
 
   // Layer 5: Idempotency check via webhook_events table
@@ -296,7 +336,7 @@ async function handleWebhook(event: any, body: string) {
 function ok(data: any, status = 200) {
   return {
     statusCode: status,
-    headers: { ...corsHeaders(), 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders(), 'Content-Type': 'application/json', 'Cache-Control':'no-store' },
     body: JSON.stringify(data),
   };
 }
@@ -311,6 +351,10 @@ function badRequest(message: string) {
 
 function notFound() {
   return { statusCode: 404, headers: corsHeaders(), body: JSON.stringify({ error: 'Not found' }) };
+}
+
+function providerUnavailable() {
+  return ok({ error: 'payment_provider_unavailable' }, 503);
 }
 
 function serverError(message: string) {

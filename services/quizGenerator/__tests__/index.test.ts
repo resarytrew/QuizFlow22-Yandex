@@ -10,6 +10,7 @@ vi.mock("../../quizEngine", () => ({
 }));
 
 vi.mock("../../templates/index", () => ({
+  templates: {default: {engine: 'shared'}, science: {engine: 'custom'}},
   getTemplateById: (id: string) =>
     `<!DOCTYPE html><html><head><title>${id}</title></head><body>%%QUIZ_DATA_INJECTION%% %%QUIZ_SCRIPT%%</body></html>`,
 }));

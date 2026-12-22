@@ -1,4 +1,4 @@
-import type { QuizEdge, QuizNode } from "./types";
+import type { QuizNode } from "./types";
 import {
   edgesFrom,
   edgesFromHandle,
@@ -7,10 +7,11 @@ import {
   normalizeHandle,
 } from "./indexing";
 import {
+  getState,
   markVisited,
   pushPath,
   setCurrentNode,
-  updateVariable,
+  applyEdgeEffects,
 } from "./state";
 import {
   INTERACTIVE_TYPES,
@@ -26,20 +27,13 @@ import { stopGlobalTimer } from "./globalTimer";
 
 let logicDepth = 0;
 
-function applyEdgeEffects(edge: QuizEdge): void {
-  for (const effect of edge.data?.effects ?? []) {
-    if (effect.variableName) {
-      updateVariable(effect.variableName, effect.op, effect.value);
-    }
-  }
-}
-
 function getNextNodeId(currentId: string, handle: string | null): string | null {
-  const key = `${currentId}::${normalizeHandle(handle ?? "default")}`;
-  const list = edgesFromHandle[key] ?? edgesFromHandle[`${currentId}::default`]
-    ?? edgesFrom[currentId];
+  const handles = edgesFromHandle[currentId];
+  const list = handles?.[normalizeHandle(handle)] ?? handles?.default
+    ?? (handle == null && !["progressionNode", "conditionNode", "questionNode", "multipleChoiceNode"].includes(nodeById[currentId]?.type)
+      ? edgesFrom[currentId] : undefined);
   const edge = list?.[0];
-  if (!edge) return null;
+  if (!edge || !nodeById[edge.target]) return null;
   applyEdgeEffects(edge);
   return edge.target;
 }
@@ -72,14 +66,24 @@ export function processNode(nodeId: string): void {
 function processNodeUnsafe(nodeId: string): void {
   const node = nodeById[nodeId] as QuizNode | undefined;
   if (!node) {
+    logicDepth = 0;
     renderError(`Узел не найден: ${nodeId}`);
     return;
   }
 
+  const isLogic = (LOGIC_TYPES as readonly string[]).includes(node.type);
+  if ((node.type === "groupNode" || isLogic) && ++logicDepth > MAX_LOGIC_CHAIN) {
+    logicDepth = 0;
+    renderError("Ошибка квиза: обнаружен бесконечный цикл.");
+    return;
+  }
   if (node.type === "groupNode") {
-    const firstChild = nodesByParent[node.id]?.[0];
-    const next = firstChild?.id ?? getNextNodeId(node.id, null);
+    const next = nodesByParent[node.id]?.[0]?.id ?? resolveNextNode(node.id, null);
     if (next) processNode(next);
+    else {
+      logicDepth = 0;
+      renderError("У пустой группы нет настроенного перехода. Сообщите автору квиза.");
+    }
     return;
   }
 
@@ -92,15 +96,19 @@ function processNodeUnsafe(nodeId: string): void {
     markVisited(nodeId);
   }
 
-  if ((LOGIC_TYPES as readonly string[]).includes(node.type)) {
-    logicDepth += 1;
-    if (logicDepth > MAX_LOGIC_CHAIN) {
-      logicDepth = 0;
-      renderError("Ошибка квиза: обнаружен бесконечный цикл.");
-      return;
-    }
+  if (isLogic) {
     const next = executeLogic(node, resolveNextNode);
-    if (next) setTimeout(() => processNode(next), 0);
+    if (next) {
+      const state = getState();
+      const step = state.path[state.path.length - 1];
+      setTimeout(() => {
+        if (getState() === state && state.path[state.path.length - 1] === step) processNode(next);
+      }, 0);
+    }
+    else {
+      logicDepth = 0;
+      renderError("У этого блока нет настроенного перехода. Сообщите автору квиза.");
+    }
     return;
   }
 

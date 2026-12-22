@@ -8,9 +8,5 @@ import { Route as publicShellRoute } from './publicShell';
 export const Route = createRoute({
   getParentRoute: () => publicShellRoute,
   path: '/contest',
-  component: ContestLayout,
+  component: Outlet,
 });
-
-function ContestLayout() {
-  return <Outlet />;
-}

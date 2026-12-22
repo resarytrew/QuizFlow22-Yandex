@@ -1,3 +1,4 @@
+import { templateRuntime } from './runtime';
 
 const newyearTemplate = `
 <!DOCTYPE html>
@@ -7,8 +8,8 @@ const newyearTemplate = `
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Новогодний Квиз</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-1C01FBF57751BC7AFA6B1546878C505950A9D7891C777D9B364E17BB4B070C7B45438DA7E8100CF3292F078EDD1B3E83" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"></script>
+    <script async src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-HAH79XdRvHr6axVGh4xQWVCp14kcd32bNk4Xu0sHDHtFQ42n6BAM8ykvB47dGz6D" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"></script>
     <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -583,7 +584,7 @@ const newyearTemplate = `
 </head>
 <body>
     <canvas id="fireworks-canvas"></canvas>
-    <canvas id="frost-canvas"></canvas> <!-- Frost Effect -->
+    <canvas id="frost-canvas" role="button" tabindex="0" aria-label="Убрать иней"></canvas> <!-- Frost Effect -->
     <div class="snow-container" id="snow-container"></div>
     
     <div class="garland-container" id="garland">
@@ -726,6 +727,7 @@ const newyearTemplate = `
 
     <script>
         const quizData = %%QUIZ_DATA_INJECTION%%;
+    ${templateRuntime}
 
         const sfx = {
             click: new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'),
@@ -921,7 +923,7 @@ const newyearTemplate = `
                     
                     bulb.onclick = (e) => {
                         e.target.classList.toggle('off');
-                        sfx.click.play();
+                        sfx.click.play().catch(() => {});
                     };
                     garland.appendChild(bulb);
                 }
@@ -1020,12 +1022,12 @@ const newyearTemplate = `
                     
                     gift.onclick = (e) => {
                         e.stopPropagation();
-                        sfx.magic.play();
+                        sfx.magic.play().catch(() => {});
                         this.state.score += 5;
                         this.updateHUD();
                         gift.remove();
                         // Confetti burst
-                        confetti({ particleCount: 30, spread: 50, origin: { x: e.clientX/window.innerWidth, y: e.clientY/window.innerHeight } });
+                        window.confetti?.({ particleCount: 30, spread: 50, origin: { x: e.clientX/window.innerWidth, y: e.clientY/window.innerHeight } });
                     };
                     
                     document.body.appendChild(gift);
@@ -1053,7 +1055,7 @@ const newyearTemplate = `
                     star.style.opacity = '0';
                 }, 100);
                 
-                sfx.magic.play();
+                sfx.magic.play().catch(() => {});
                 setTimeout(() => star.remove(), 2000);
             },
             
@@ -1067,14 +1069,14 @@ const newyearTemplate = `
                  modal.style.display = 'flex';
                  box.style.display = 'block';
                  content.style.display = 'none';
-                 sfx.jingle.play();
+                 sfx.jingle.play().catch(() => {});
             },
             
             openGift() {
                  document.getElementById('gift-box-anim').style.display = 'none';
                  document.getElementById('gift-content').style.display = 'block';
-                 confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
-                 sfx.success.play();
+                 window.confetti?.({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+                 sfx.success.play().catch(() => {});
             },
             
             initFrost() {
@@ -1086,8 +1088,7 @@ const newyearTemplate = `
                     c.width = document.querySelector('.content-card').offsetWidth;
                     c.height = document.querySelector('.content-card').offsetHeight;
                     // Position overlay correctly
-                    const card = document.querySelector('.content-card');
-                    const rect = card.getBoundingClientRect();
+                    c.tabIndex = 0;
                     c.style.top = '0px';
                     c.style.left = '0px';
                     
@@ -1106,11 +1107,24 @@ const newyearTemplate = `
                     ctx.font = '24px Rubik';
                     ctx.fillStyle = 'rgba(30, 58, 138, 0.5)';
                     ctx.textAlign = 'center';
-                    ctx.fillText("Потрите экран, чтобы убрать иней!", c.width/2, c.height/2);
+                    ctx.fillText("Нажмите, чтобы убрать иней", c.width/2, c.height/2, c.width - 16);
                     
                     c.classList.remove('faded');
                     c.classList.add('active');
                 };
+
+                const clearFrost = () => {
+                    c.tabIndex = -1;
+                    c.classList.add('faded');
+                    c.classList.remove('active');
+                };
+                c.addEventListener('click', clearFrost);
+                c.addEventListener('keydown', e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        clearFrost();
+                    }
+                });
 
                 // Attach scratching logic
                 let isDrawing = false;
@@ -1118,8 +1132,8 @@ const newyearTemplate = `
                 const scratch = (e) => {
                     if (!isDrawing) return;
                     const rect = c.getBoundingClientRect();
-                    const x = (e.clientX || e.touches[0].clientX) - rect.left;
-                    const y = (e.clientY || e.touches[0].clientY) - rect.top;
+                    const x = (e.clientX ?? e.touches[0].clientX) - rect.left;
+                    const y = (e.clientY ?? e.touches[0].clientY) - rect.top;
                     
                     ctx.globalCompositeOperation = 'destination-out';
                     ctx.beginPath();
@@ -1132,8 +1146,7 @@ const newyearTemplate = `
                         let alpha = 0;
                         for(let i=3; i<data.length; i+=400) alpha += data[i]; // sample
                         if (alpha < (data.length / 400) * 100) { // arbitrary threshold
-                             c.classList.add('faded');
-                             c.classList.remove('active');
+                             clearFrost();
                              // Play glass chime
                              this.playSound('success');
                         }
@@ -1301,6 +1314,9 @@ const newyearTemplate = `
                 const node = this.nodes.get(id); // Use map for O(1) access
                 if(!node) return;
                 this.state.currentNodeId = id;
+                this.state.pathData ??= [];
+                this.state.pathData.push({ nodeId: id, timestamp: new Date().toISOString() });
+                if (node.type === 'resultNode') saveTemplateResult(this.state, node.data.title);
                 this.state.visitedNodes.push(id);
                 
                 const title = node.data.title || node.data.label || 'Событие';
@@ -1323,10 +1339,7 @@ const newyearTemplate = `
                  let nextId = null;
                  
                  if (type === 'scoreNode') { 
-                     const val = parseInt(data.value || 0);
-                     if (data.operation === 'add') this.state.score += val;
-                     else if (data.operation === 'subtract') this.state.score -= val;
-                     else this.state.score = val;
+                     this.state.score = nextScore(this.state.score, data.operation ?? 'set', data.value);
                  }
                  else if (type === 'variableNode') {
                      const v = data.variableName; const val = data.value;
@@ -1335,16 +1348,13 @@ const newyearTemplate = `
                      else this.state.variables[v] = val;
                  }
                  else if (type === 'conditionNode') {
-                     const curr = this.state.variables[data.variable] ?? this.state.score;
-                     let res = false;
-                     if (data.operator === 'eq') res = curr == data.value;
-                     if (data.operator === 'gt') res = curr > data.value;
-                     if (data.operator === 'lt') res = curr < data.value;
-
-                     const tEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'true');
-                     const fEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'false');
-                     if(res && tEdge) nextId = tEdge.target; else if(!res && fEdge) nextId = fEdge.target;
-                     if(nextId) { this.processNode(nextId); return; }
+                     const res = evaluateCondition(data, this.state);
+                     const branch = quizBranch(node.id, res ? 'true' : 'false');
+                     if (branch) this.processNode(advanceQuizEdge(branch));
+                     return;
+                 }
+                 else if (type === 'goToNode' && data.targetNodeId) {
+                     nextId = data.targetNodeId;
                  }
                  else if (type === 'achievementNode') {
                      // Trigger Gift Unboxing for Achievement
@@ -1353,7 +1363,7 @@ const newyearTemplate = `
                  
                  if (!nextId) {
                      const edge = quizData.edges.find(e => e.source === node.id);
-                     if(edge) nextId = edge.target;
+                     if(edge) nextId = advanceQuizEdge(edge);
                  }
                  if(nextId) this.processNode(nextId);
             },
@@ -1376,10 +1386,13 @@ const newyearTemplate = `
                 if (['questionNode', 'textInputNode'].includes(type) && this.resetFrost) {
                     const canvas = document.getElementById('frost-canvas');
                     view.appendChild(canvas);
-                    setTimeout(this.resetFrost, 50);
+                    requestAnimationFrame(() => {
+                        if (this.state.currentNodeId === node.id) this.resetFrost();
+                    });
                 } else {
                      const canvas = document.getElementById('frost-canvas');
                      if(canvas) {
+                        canvas.tabIndex = -1;
                         canvas.classList.add('faded');
                         canvas.classList.remove('active');
                      }
@@ -1417,7 +1430,7 @@ const newyearTemplate = `
                     
                     view.appendChild(container);
                     this.playSound('success');
-                    confetti({ particleCount: 200, spread: 100, origin: { y: 0.6 } });
+                    window.confetti?.({ particleCount: 200, spread: 100, origin: { y: 0.6 } });
                     return;
                 } else {
                     this.fireworks.stop();
@@ -1482,10 +1495,9 @@ const newyearTemplate = `
                                  }
                              } else {
                                  // Single choice: Try specific edge, fallback to any generic edge
-                                 const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === ans.id)
-                                           || quizData.edges.find(e => e.source === node.id && !e.sourceHandle);
+                                 const edge = quizBranch(node.id, ans.id);
                                  
-                                 if(edge) this.processNode(edge.target);
+                                 if(edge) this.processNode(advanceQuizEdge(edge));
                              }
                          };
                          controls.appendChild(btn);
@@ -1496,18 +1508,8 @@ const newyearTemplate = `
                          confirmBtn.className = 'ny-btn primary mt-4';
                          confirmBtn.innerText = data.buttonText || 'Подтвердить';
                          confirmBtn.onclick = () => {
-                             const correctIds = new Set(data.correctOptions || []);
-                             const isCorrect = correctIds.size === selected.size && [...selected].every(id => correctIds.has(id));
-                             
-                             // Feedback Sound
-                             if(isCorrect) this.playSound('success'); else this.playSound('error');
-
-                             // Enhanced Logic: Try 'correct'/'incorrect' edge, then generic edge
-                             const handle = isCorrect ? 'correct' : 'incorrect';
-                             const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle)
-                                       || quizData.edges.find(e => e.source === node.id && !e.sourceHandle);
-
-                             if(edge) this.processNode(edge.target);
+                             const edge = quizMultiBranch(node, selected, ok => this.playSound(ok ? 'success' : 'error'));
+                             if(edge) this.processNode(advanceQuizEdge(edge));
                          };
                          controls.appendChild(confirmBtn);
                      }
@@ -1549,7 +1551,7 @@ const newyearTemplate = `
                      btn.onclick = () => {
                          this.playSound('click');
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      };
                      controls.appendChild(btn);
                 }
@@ -1584,7 +1586,7 @@ const newyearTemplate = `
                      btn.onclick = () => {
                          this.playSound('click');
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      };
                      form.appendChild(btn);
                      controls.appendChild(form);
@@ -1596,7 +1598,7 @@ const newyearTemplate = `
                      btn.onclick = () => {
                          this.playSound('click');
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      };
                      controls.appendChild(btn);
                 }
@@ -1623,7 +1625,7 @@ const newyearTemplate = `
                             this.state.nodeTimer = null;
                             // Auto advance
                             const edge = quizData.edges.find(e => e.source === node.id);
-                            if(edge) this.processNode(edge.target);
+                            if(edge) this.processNode(advanceQuizEdge(edge));
                         }
                     }, 1000);
                 
@@ -1637,7 +1639,7 @@ const newyearTemplate = `
                         }
                         this.playSound('click');
                         const edge = quizData.edges.find(e => e.source === node.id);
-                        if(edge) this.processNode(edge.target);
+                        if(edge) this.processNode(advanceQuizEdge(edge));
                     };
                     controls.appendChild(btn);
                 }
@@ -1677,9 +1679,8 @@ const newyearTemplate = `
                         if(isCorrect) this.playSound('success'); else this.playSound('error');
                         
                         const handle = isCorrect ? 'correct' : 'incorrect';
-                        const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle)
-                                  || quizData.edges.find(e => e.source === node.id && !e.sourceHandle);
-                        if(edge) this.processNode(edge.target);
+                        const edge = quizBranch(node.id, handle);
+                        if(edge) this.processNode(advanceQuizEdge(edge));
                     };
                     controls.appendChild(btn);
                 }
@@ -1759,15 +1760,15 @@ const newyearTemplate = `
                          if(isCorrect) this.playSound('success'); else this.playSound('error');
                          
                          const handle = isCorrect ? 'correct' : 'incorrect';
-                         const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle)
-                                   || quizData.edges.find(e => e.source === node.id && !e.sourceHandle);
-                         if(edge) this.processNode(edge.target);
+                         const edge = quizBranch(node.id, handle);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      };
                      controls.appendChild(btn);
 
                 } else if (type === 'textInputNode') {
                      const input = document.createElement('input');
                      input.className = 'ny-input';
+                     input.setAttribute('aria-label', node.data.question || 'Ваш ответ');
                      input.placeholder = 'Введи пароль...';
                      controls.appendChild(input);
                      
@@ -1775,16 +1776,13 @@ const newyearTemplate = `
                      btn.className = 'ny-btn primary mt-4';
                      btn.innerHTML = '<div class="ny-check">❄</div> <span>Открыть сейф</span>';
                      btn.onclick = () => {
-                         const val = input.value.trim().toLowerCase();
-                         const key = (data.keyword || '').toLowerCase();
-                         const isCorrect = val.includes(key);
+                         const isCorrect = textAnswerMatches(data, input.value);
                          
                          if(isCorrect) this.playSound('success'); else this.playSound('error');
                          
                          const handle = isCorrect ? 'correct' : 'incorrect';
-                         const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle)
-                                   || quizData.edges.find(e => e.source === node.id && !e.sourceHandle);
-                         if(edge) this.processNode(edge.target);
+                         const edge = quizBranch(node.id, handle);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      };
                      controls.appendChild(btn);
 
@@ -1795,7 +1793,7 @@ const newyearTemplate = `
                      btn.onclick = () => {
                          this.playSound('click');
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      };
                      controls.appendChild(btn);
                 }

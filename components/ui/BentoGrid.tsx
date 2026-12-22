@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion, type Variants } from 'framer-motion';
 
 interface BentoGridProps {
   children: React.ReactNode;
@@ -7,21 +7,19 @@ interface BentoGridProps {
 }
 
 const itemVariants: Variants = {
-  hidden: { opacity: 0, y: 24, scale: 0.95, rotateX: 5 },
+  hidden: { y: 12 },
   visible: (i: number) => ({
-    opacity: 1,
     y: 0,
-    scale: 1,
-    rotateX: 0,
     transition: {
-      duration: 0.5,
-      delay: i * 0.04,
+      duration: 0.3,
+      delay: Math.min(i, 6) * 0.025,
       ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
     },
   }),
 };
 
 const BentoGrid: React.FC<BentoGridProps> = ({ children, className = '' }) => {
+  const reduced = useReducedMotion();
   const childrenArray = React.Children.toArray(children);
 
   return (
@@ -37,11 +35,11 @@ const BentoGrid: React.FC<BentoGridProps> = ({ children, className = '' }) => {
           <motion.div
             key={React.isValidElement(child) && child.key !== null ? child.key : i}
             variants={itemVariants}
-            initial="hidden"
+            initial={reduced ? false : "hidden"}
             animate="visible"
             custom={i}
-            exit={{ opacity: 0, scale: 0.85, y: -20, rotateX: -5 }}
-            layout
+            exit={reduced ? undefined : { opacity: 0, scale: 0.85, y: -20, rotateX: -5 }}
+            layout={!reduced}
             transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
           >
             {child}

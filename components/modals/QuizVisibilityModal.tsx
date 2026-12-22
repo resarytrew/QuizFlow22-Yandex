@@ -1,4 +1,7 @@
+import { PLANS } from '../../yc-functions/_shared/plans';
 import React, { useState, useEffect, useMemo } from 'react';
+import { validateEditorGraph } from '../../utils/editorValidation';
+import { canShareQuiz, isInGallery, publicationMessage, shareUrl as resolveShareUrl } from '../../utils/publication';
 import { createPortal } from 'react-dom';
 import { Quiz, QuizVisibility } from '../../types.ts';
 import { useQuizDataStore } from '../../store/useQuizDataStore';
@@ -78,36 +81,44 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
     const handleSave = async () => {
         setIsSaving(true);
         try {
-            await updateQuizVisibility(quiz.id, {
+            const saved = await updateQuizVisibility(quiz.id, {
                 visibility,
                 description,
                 cover_image_url: coverImageUrl,
                 keywords: normalizeQuizKeywords(keywordsText),
             });
-            onClose();
-        } catch {
-            // toast already shown by store
+            if (saved) onClose();
         } finally {
             setIsSaving(false);
         }
     };
 
-    const shareUrl = useMemo(() => {
-        if (typeof window === 'undefined') return '';
-        const url = new URL(window.location.origin);
-        url.pathname = '/play.html';
-        url.search = `?play=${encodeURIComponent(quiz.id)}`;
-        url.hash = '';
-        return url.toString();
-    }, [quiz.id]);
+    const [shareUrl, setShareUrl] = useState('');
+    const [copyError, setCopyError] = useState(false);
+    useEffect(() => {
+        let active = true;
+        setShareUrl('');
+        if (isOpen && canShareQuiz(quiz)) {
+            void resolveShareUrl(quiz.id, isInGallery(quiz)).then(url => { if (active) setShareUrl(url); });
+        }
+        return () => { active = false; };
+    }, [isOpen, quiz]);
 
-    const handleCopyUrl = () => {
-        navigator.clipboard.writeText(shareUrl);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+    const handleCopyUrl = async () => {
+        if (!shareUrl) return;
+        try {
+            await navigator.clipboard.writeText(shareUrl);
+            setCopied(true);
+            setCopyError(false);
+            setTimeout(() => setCopied(false), 1500);
+        } catch {
+            setCopyError(true);
+        }
     };
 
     const keywords = normalizeQuizKeywords(keywordsText);
+    const issues = useMemo(() => validateEditorGraph(quiz.quiz_data.nodes ?? [], quiz.quiz_data.edges ?? [])
+      .filter(issue => issue.severity === 'error'), [quiz.quiz_data]);
 
     if (!isOpen) return null;
 
@@ -140,7 +151,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
             ),
             title: 'По ссылке',
             description: 'Доступен по прямой ссылке',
-            proOnly: true,
+            proOnly: !PLANS.free.unlisted,
             badge: 'PRO',
         },
         {
@@ -162,7 +173,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
         if (!opt?.proOnly) return false;
         if (isPro) return false;
         // Grandfathering: keep the existing visibility
-        if (visibility === id) return false;
+        if (quiz.visibility === id) return false;
         return true;
     };
 
@@ -214,6 +225,13 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
                 </div>
 
                 <div className="relative flex-1 overflow-y-auto px-8 py-6">
+                    <p className="mb-3">{publicationMessage(quiz)}</p>
+                    {visibility !== 'private' && issues.length > 0 && (
+                      <aside role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-amber-950">
+                        <strong>Проверьте схему перед публикацией</strong>
+                        <ul>{issues.map((issue, i) => <li key={i}>{issue.message}</li>)}</ul>
+                      </aside>
+                    )}
                     <div className="max-w-3xl mx-auto space-y-6">
                         {/* Info banner */}
                         <div className="flex items-start gap-4 rounded-[1.35rem_0.45rem_1.35rem_0.45rem] border border-stone-200 bg-[#fffaf0] p-5 shadow-[0_12px_36px_rgba(68,64,60,0.06)]">
@@ -225,7 +243,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
                             <div className="flex-1">
                                 <h3 className="mb-1 font-serif text-xl font-semibold tracking-[-0.035em] text-stone-950">Об уровнях доступа</h3>
                                 <p className="text-sm leading-relaxed text-stone-600">
-                                    Выберите, кто сможет найти и пройти квиз. Изменить уровень можно в любой момент. PRO-уровни («Только мне» и «По ссылке») доступны по подписке.
+                                    Выберите, кто сможет найти и пройти квиз. Изменить уровень можно в любой момент. Режим «По ссылке» доступен по подписке PRO.
                                 </p>
                             </div>
                         </div>
@@ -299,7 +317,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
                         </div>
 
                         {/* Shareable URL — only for unlisted and public */}
-                        {visibility !== 'private' && (
+                        {visibility === quiz.visibility && canShareQuiz(quiz) && (
                             <div className="rounded-[1.35rem_0.45rem_1.35rem_0.45rem] border border-stone-200 bg-[#fffaf0] p-5 shadow-[0_12px_36px_rgba(68,64,60,0.06)]">
                                 <div className="flex items-center gap-2 mb-3">
                                     <svg className="w-5 h-5 text-amber-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -316,7 +334,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
                                     />
                                     <button
                                         type="button"
-                                        onClick={handleCopyUrl}
+                                        onClick={handleCopyUrl} disabled={!shareUrl}
                                         className={`shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
                                             copied
                                                 ? 'bg-emerald-600 text-white'
@@ -326,6 +344,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
                                         {copied ? '✓ Скопировано' : 'Копировать'}
                                     </button>
                                 </div>
+                                {copyError && <p role="alert">Скопируйте ссылку вручную из поля выше.</p>}
                                 {visibility === 'unlisted' && (
                                     <p className="mt-2 text-xs text-stone-600">
                                         Эта ссылка открывает квиз в режиме прохождения. В общей галерее он не отображается — делитесь ссылкой вручную.
@@ -333,7 +352,7 @@ const QuizVisibilityModal: React.FC<Props> = ({ isOpen, onClose, quiz }) => {
                                 )}
                                 {visibility === 'public' && (
                                     <p className="mt-2 text-xs text-stone-600">
-                                        Квиз также попадёт в общую галерею. Эту ссылку можно встраивать в посты и рассылки.
+                                        Ссылка открывает последнюю одобренную версию квиза.
                                     </p>
                                 )}
                             </div>

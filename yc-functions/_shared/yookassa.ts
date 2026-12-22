@@ -33,16 +33,19 @@ export class YookassaApiError extends Error {
   }
 }
 
-function authHeader(): string {
-  const shopId = process.env.YOOKASSA_SHOP_ID ?? '';
-  const secret = process.env.YOOKASSA_SECRET_KEY ?? '';
+export function yookassaAuthHeader(): string | null {
+  const shopId = process.env.YOOKASSA_SHOP_ID?.trim();
+  const secret = process.env.YOOKASSA_SECRET_KEY?.trim();
+  if (!shopId || !secret) return null;
   return 'Basic ' + Buffer.from(`${shopId}:${secret}`).toString('base64');
 }
 
 export async function getYookassaPayment(paymentId: string): Promise<YookassaPayment> {
+  const authorization = yookassaAuthHeader();
+  if (!authorization) throw new Error('Payment provider is not configured');
   const res = await fetch(`${YOOKASSA_API_URL}/payments/${encodeURIComponent(paymentId)}`, {
     signal: AbortSignal.timeout(10000),
-    headers: { 'Authorization': authHeader() },
+    headers: { Authorization: authorization },
   });
   if (!res.ok) {
     throw new Error(`YooKassa getPayment failed: ${res.status}`);

@@ -1,6 +1,9 @@
 import type { Edge, Node } from "reactflow";
 import type { NodeData } from "../types";
-export type EditorIssue = {
+import { choiceErrors, choiceOutputs, hasAnswerShape, readAnswers } from "./quizAnswers";
+
+type EditorIssue = {
+  code?: "unreachable";
   severity: "error" | "warning";
   message: string;
   nodeId?: string;
@@ -11,27 +14,25 @@ export function nodeTitle(node: Node<NodeData>) {
 }
 export function nodeOutputs(
   node: Node<NodeData>,
+  handles: Array<string | null | undefined> = [],
 ): Array<{ id: string; label: string }> {
   const d = node.data as unknown as Record<string, unknown>;
   if (node.type === "resultNode") return [];
   if (node.type === "questionNode")
-    return ((d.answers || []) as Array<{ id: string; text: string }>).map(
+    return readAnswers(d).map(
       (a) => ({ id: a.id, label: a.text || "Пустой ответ" }),
     );
+  if (["textInputNode", "matchingNode", "timelineNode"].includes(node.type ?? ""))
+    return [
+      { id: "correct", label: "Верный ответ" },
+      { id: "incorrect", label: "Неверный ответ" },
+    ];
   if (node.type === "conditionNode")
     return [
       { id: "true", label: "Условие выполнено" },
       { id: "false", label: "Условие не выполнено" },
     ];
-  if (node.type === "multipleChoiceNode") {
-    const count = Array.isArray(d.correctOptions) ? d.correctOptions.length : 0;
-    return count
-      ? Array.from({ length: count + 1 }, (_, i) => ({
-          id: `correct-${i}`,
-          label: `Верных ответов: ${i}`,
-        }))
-      : [{ id: "default", label: "Далее" }];
-  }
+  if (node.type === "multipleChoiceNode") return choiceOutputs(d, handles);
   return [{ id: "default", label: "Далее" }];
 }
 export function validateEditorGraph(
@@ -40,6 +41,14 @@ export function validateEditorGraph(
 ): EditorIssue[] {
   const issues: EditorIssue[] = [];
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  if (byId.size !== nodes.length || new Set(edges.map(e => e.id)).size !== edges.length)
+    issues.push({ severity: "error", message: "Повторяются идентификаторы блоков или связей." });
+  const bySource = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    const outgoing = bySource.get(edge.source) ?? [];
+    outgoing.push(edge);
+    bySource.set(edge.source, outgoing);
+  }
   const starts = nodes.filter(
     (n) => n.type === "startNode" && !n.data.parentId,
   );
@@ -58,7 +67,7 @@ export function validateEditorGraph(
   const links = new Map<string, string[]>();
   for (const n of nodes) {
     const d = n.data as unknown as Record<string, unknown>;
-    const outgoing = edges.filter((e) => e.source === n.id);
+    const outgoing = bySource.get(n.id) ?? [];
     const targets = outgoing.map((e) => e.target);
     if (typeof d.targetNodeId === "string" && d.targetNodeId)
       targets.push(d.targetNodeId);
@@ -75,15 +84,22 @@ export function validateEditorGraph(
     links.set(n.id, targets);
     const add = (message: string, severity: "error" | "warning" = "error") =>
       issues.push({ severity, nodeId: n.id, message });
-    if ("question" in d && !String(d.question || "").trim())
+    if (("question" in d || ["questionNode", "multipleChoiceNode", "textInputNode"].includes(n.type ?? "")) &&
+        (typeof d.question !== "string" || !d.question.trim()))
       add("Заполните текст вопроса.");
+    if (n.type === "textInputNode" && !String(d.keyword ?? "").trim() &&
+        !(Array.isArray(d.acceptedAnswers) && d.acceptedAnswers.some(value =>
+          (typeof value === "string" || typeof value === "number") && String(value).trim())))
+      add("Укажите ключевое слово или точные ответы.");
     if (n.type === "questionNode" || n.type === "multipleChoiceNode") {
-      const answers = Array.isArray(d.answers)
-        ? (d.answers as Array<{ id: string; text: string }>)
-        : [];
+      const answers = readAnswers(d);
+      if (!hasAnswerShape(d)) add("Неверный формат вариантов ответа.");
       if (!answers.length) add("Добавьте хотя бы один ответ.");
-      for (const a of answers)
-        if (!a.text?.trim()) add("Заполните текст ответа.");
+      if (new Set(answers.map(a => a.id)).size !== answers.length ||
+          answers.some(a => !a.id.trim() || a.id === "default")) add("Проверьте идентификаторы ответов. Каждый выход должен быть уникальным.");
+      if (answers.some(a => !a.text.trim())) add("Заполните текст ответа.");
+      if (n.type === "multipleChoiceNode")
+        for (const error of choiceErrors(d, answers)) add(error);
     }
     if (n.type !== "resultNode" && !targets.length)
       add("Нет продолжения: соедините блок со следующим шагом.");
@@ -96,14 +112,19 @@ export function validateEditorGraph(
       add(
         "Один выход ведёт в несколько блоков. Участник пройдёт только по одному переходу.",
       );
-    if (
-      n.type === "questionNode" ||
-      n.type === "conditionNode" ||
-      n.type === "multipleChoiceNode"
-    )
-      for (const output of nodeOutputs(n))
+    if (["questionNode", "conditionNode", "matchingNode", "textInputNode", "timelineNode", "multipleChoiceNode"].includes(n.type ?? "")) {
+      const outputs = nodeOutputs(n, [...ports.keys()]);
+      for (const output of outputs)
         if (!ports.has(output.id) && !ports.has("default") && !n.data.parentId)
           add(`Не задан переход: «${output.label}».`);
+      const used = new Set(outputs.map(output => ports.has(output.id) ? output.id : "default"));
+      const unused = outgoing.filter(edge => !used.has(edge.sourceHandle || "default") && edge.sourceHandle !== "timeout");
+      if (unused.length) {
+        add("Есть связь с выходом, который участник не сможет выбрать.", "warning");
+        links.set(n.id, targets.filter(target => !unused.some(edge => edge.target === target) ||
+          outgoing.some(edge => edge.target === target && used.has(edge.sourceHandle || "default"))));
+      }
+    }
     if (
       typeof d.targetNodeId === "string" &&
       d.targetNodeId &&
@@ -124,6 +145,7 @@ export function validateEditorGraph(
       issues.push({
         severity: "warning",
         nodeId: n.id,
+        code: "unreachable",
         message: "Этот блок недоступен от старта.",
       });
   if (!nodes.some((n) => n.type === "resultNode" && reachable.has(n.id)))

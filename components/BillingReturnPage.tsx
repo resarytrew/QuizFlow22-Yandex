@@ -1,118 +1,99 @@
-// components/BillingReturnPage.tsx
-// Страница возврата пользователя после оплаты в YooKassa.
-
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Link, useSearch } from '@tanstack/react-router';
+import { api } from '../services/apiClient';
 import { useEntitlementStore } from '../store/useEntitlementStore';
 import { useAuthStore } from '../store/useAuthStore';
-import { Link } from '@tanstack/react-router';
 
-const BillingReturnPage: React.FC = () => {
-  const session = useAuthStore((s) => s.session);
-  const refresh = useEntitlementStore((s) => s.refresh);
-  const ent = useEntitlementStore((s) => s.entitlement);
-  const [status, setStatus] = useState<'pending' | 'success' | 'timeout'>('pending');
+type Status = 'pending' | 'success' | 'timeout' | 'canceled' | 'refunded' | 'unknown' | 'login';
 
-  useEffect(() => {
-    if (!session) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const deadline = Date.now() + 60_000;
-    const tick = async () => {
-      await refresh(session.user.id);
-      if (stopped) return;
-      const state = useEntitlementStore.getState();
-      if (!state.lastError && state.entitlement.plan === 'pro') {
-        setStatus('success');
-      } else if (Date.now() >= deadline) {
-        setStatus('timeout');
-      } else {
-        timer = setTimeout(tick, 2000);
-      }
-    };
-    void tick();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [session, refresh]);
-
-  return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
-      <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-slate-200 p-8 text-center">
-        {status === 'pending' && (
-          <>
-            <div className="mx-auto w-14 h-14 border-4 border-t-indigo-600 border-gray-200 rounded-full animate-spin mb-4" />
-            <h1 className="text-xl font-bold text-slate-900 mb-2">Подтверждаем оплату…</h1>
-            <p className="text-sm text-slate-600">
-              Это занимает несколько секунд. Не закрывайте страницу.
-            </p>
-          </>
-        )}
-
-        {status === 'success' && (
-          <>
-            <div className="mx-auto w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mb-4">
-              <svg className="w-8 h-8" viewBox="0 0 20 20" fill="currentColor">
-                <path
-                  fillRule="evenodd"
-                  d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                  clipRule="evenodd"
-                />
-              </svg>
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 mb-2">Спасибо! PRO активен</h1>
-            <p className="text-sm text-slate-600 mb-6">
-              Подписка действует до{' '}
-              <strong>
-                {ent.valid_until
-                  ? new Date(ent.valid_until).toLocaleDateString('ru-RU')
-                  : '—'}
-              </strong>
-            </p>
-            <Link
-              to="/"
-              className="inline-block px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-bold text-sm hover:from-indigo-700 hover:to-purple-700"
-            >
-              На главную
-            </Link>
-          </>
-        )}
-
-        {status === 'timeout' && (
-          <>
-            <div className="mx-auto w-14 h-14 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mb-4">
-              <svg className="w-8 h-8" viewBox="0 0 20 20" fill="currentColor">
-                <path
-                  fillRule="evenodd"
-                  d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-13a.75.75 0 00-1.5 0v5c0 .414.336.75.75.75h4a.75.75 0 000-1.5h-3.25V5z"
-                  clipRule="evenodd"
-                />
-              </svg>
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 mb-2">Оплата пока не подтверждена</h1>
-            <p className="text-sm text-slate-600 mb-6">
-              Подтверждение пока не получено. Откройте раздел оплаты, чтобы проверить статус ещё раз.
-              Если деньги списаны, а PRO не появился, обратитесь в поддержку. Повторно платить не нужно.
-            </p>
-            <div className="flex gap-2 justify-center">
-              <Link
-                to="/billing"
-                className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                В биллинг
-              </Link>
-              <Link
-                to="/"
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-sm font-bold hover:from-indigo-700 hover:to-purple-700"
-              >
-                На главную
-              </Link>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
+const titles: Record<Status, string> = {
+  pending: 'Подтверждаем оплату…',
+  success: 'Спасибо! PRO активен',
+  timeout: 'Оплата пока не подтверждена',
+  canceled: 'Платёж отменён',
+  refunded: 'Оплата возвращена',
+  unknown: 'Проверьте историю платежей',
+  login: 'Войдите, чтобы проверить оплату',
 };
 
-export default BillingReturnPage;
+export default function BillingReturnPage() {
+  const userId = useAuthStore(s => s.session?.user.id);
+  const { orderId } = useSearch({ from: '/billing/return' });
+  return <PaymentCheck key={`${userId}/${orderId}`} userId={userId} orderId={orderId} />;
+}
+
+function PaymentCheck({ userId, orderId }: { userId?: string; orderId?: string }) {
+  const refresh = useEntitlementStore(s => s.refresh);
+  const validUntil = useEntitlementStore(s => s.entitlement.valid_until);
+  const [status, setStatus] = useState<Status>(!userId ? 'login' : !orderId ? 'unknown' : 'pending');
+
+  useEffect(() => {
+    if (!userId || !orderId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let next: ReturnType<typeof setTimeout>;
+    const stop = () => {
+      controller.abort();
+      clearTimeout(next);
+      clearTimeout(deadline);
+    };
+    const done = (result: Status) => {
+      if (signal.aborted) return;
+      stop();
+      setStatus(result);
+    };
+    const deadline = setTimeout(() => done('timeout'), 60_000);
+
+    async function tick(account: string, order: string) {
+      try {
+        // Refresh reconciles missed webhooks. An existing PRO grant alone
+        // says nothing about the payment that initiated this redirect.
+        await refresh(account);
+        if (signal.aborted) return;
+        const payment = await api.paymentStatus(order, signal);
+        if (signal.aborted) return;
+        if (payment.status === 'canceled' || payment.status === 'refunded') return done(payment.status);
+        const state = useEntitlementStore.getState();
+        if (payment.status === 'succeeded' && payment.applied &&
+            !state.lastError && state.entitlement.plan === 'pro') return done('success');
+      } catch (error) {
+        if (signal.aborted) return;
+        const code = (error as { status?: number }).status;
+        if (code === 401) return done('login');
+        if (code === 400 || code === 403 || code === 404) return done('unknown');
+      }
+      next = setTimeout(() => void tick(account, order), 2000);
+    }
+    void tick(userId, orderId);
+    return stop;
+  }, [userId, orderId, refresh]);
+
+  return (
+    <main className="min-h-screen bg-stone-50 flex items-center justify-center px-4">
+      <section aria-live="polite" className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-stone-200 p-8 text-center">
+        {status === 'pending' && (
+          <div aria-hidden="true" className="mx-auto w-14 h-14 border-4 border-t-amber-700 border-stone-200 rounded-full motion-safe:animate-spin mb-4" />
+        )}
+        <h1 className="text-xl font-bold text-stone-900 mb-3">{titles[status]}</h1>
+        <p className="text-sm text-stone-700 mb-6">
+          {status === 'pending' && 'Это может занять до минуты. Не закрывайте страницу.'}
+          {status === 'success' && (validUntil
+            ? `Доступ PRO действует до ${new Date(validUntil).toLocaleDateString('ru-RU')}.`
+            : 'Платёж подтверждён.')}
+          {status === 'login' && 'Используйте аккаунт, с которого вы начали оплату. После входа откройте историю платежей. Повторно платить не нужно.'}
+          {status === 'canceled' && 'Этот платёж не активировал подписку.'}
+          {status === 'refunded' && 'Актуальный срок доступа указан в разделе оплаты.'}
+          {(status === 'timeout' || status === 'unknown') && 'Проверить оплату по этой ссылке не удалось. Если деньги списаны, а PRO не появился, обратитесь в поддержку. Повторно платить не нужно.'}
+        </p>
+        {status !== 'pending' && (
+          <div className="flex flex-wrap gap-3 justify-center">
+            {status === 'login'
+              ? <Link className="rounded-xl bg-stone-900 text-white px-5 py-3" to="/" search={{ authModal: 'open' }}>Войти</Link>
+              : <Link className="rounded-xl bg-stone-900 text-white px-5 py-3" to="/billing">История платежей</Link>}
+            <Link className="rounded-xl border border-stone-300 px-5 py-3" to="/">На главную</Link>
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}

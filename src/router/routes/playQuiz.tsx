@@ -1,40 +1,35 @@
 import {
   createRoute,
   notFound,
-  Link,
   lazyRouteComponent,
 } from '@tanstack/react-router';
-import { z } from 'zod';
+import * as z from 'zod/mini';
+import { optionalId } from '../search';
 import { Route as rootRoute } from './root';
 import { api } from '../../../services/apiClient';
 
 export const playSearchSchema = z.object({
-  preview: z
-    .union([z.boolean(), z.string()])
-    .optional()
-    .transform((v) => v === true || v === 'true' || v === '1'),
-  startNodeId: z.string().optional(),
+  preview: z.pipe(
+    z.optional(z.union([z.boolean(), z.string(), z.literal([0, 1])])),
+    z.transform(value => value === true || value === 1 || value === 'true' || value === '1'),
+  ),
+  startNodeId: optionalId,
 });
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const LazyQuizPlayer = lazyRouteComponent(
-  () => import('../../../components/QuizPlayer')
-);
 
 export async function loadQuizForPlayer(quizId: string) {
   if (!UUID_RE.test(quizId)) {
     throw notFound();
   }
 
-  try {
-    const data = await api.getQuiz(quizId);
-    if (data.visibility !== 'public' && data.visibility !== 'unlisted') throw new Error('not_public');
-    return data;
-  } catch {
-    throw notFound();
-  }
+  const data = await api.getQuiz(quizId, 'player').catch((error: unknown) => {
+    if ((error as {status?:number})?.status === 404) throw notFound();
+    throw error;
+  });
+  if (data.visibility !== 'public' && data.visibility !== 'unlisted') throw notFound();
+  return data;
 }
 
 export const Route = createRoute({
@@ -42,27 +37,10 @@ export const Route = createRoute({
   path: '/play/$quizId',
   validateSearch: playSearchSchema,
   loader: ({ params }) => loadQuizForPlayer(params.quizId),
-  component: PlayQuizPage,
-  notFoundComponent: PlayQuizNotFound,
+  component: lazyRouteComponent(() => import('./PlayQuizPage'), 'PlayQuizPage'),
+  errorComponent: () => <main role="alert" className="p-12 text-center">
+    <p>Сервис временно недоступен. Проверьте подключение.</p>
+    <button className="underline" onClick={() => window.location.reload()}>Повторить</button>
+  </main>,
+  notFoundComponent: lazyRouteComponent(() => import('./PlayQuizPage'), 'PlayQuizNotFound'),
 });
-
-function PlayQuizPage() {
-  const { quizId } = Route.useParams();
-  return <LazyQuizPlayer quizId={quizId} />;
-}
-
-function PlayQuizNotFound() {
-  return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="text-center">
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Квиз не найден</h1>
-        <p className="text-gray-500">
-          Возможно, он был удалён или ещё не опубликован.
-        </p>
-        <Link to="/" className="text-indigo-600 hover:underline mt-4 inline-block">
-          На главную
-        </Link>
-      </div>
-    </div>
-  );
-}

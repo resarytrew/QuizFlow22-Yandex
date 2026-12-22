@@ -28,7 +28,7 @@ import { storeEvents } from './storeEvents';
 // NOTE: updateNodeDataTimer is intentionally stored in closure,
 // not in store state, to avoid triggering re-renders.
 
-export type EditorSelection = {
+type EditorSelection = {
   primarySelectedNodeId: string | null;
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
@@ -36,7 +36,7 @@ export type EditorSelection = {
 
 type HistoryEntry = { nodes: Node<NodeData>[]; edges: Edge[] } | { designBefore: DesignSettings; designAfter: DesignSettings };
 
-export interface CanvasStoreState {
+interface CanvasStoreState {
   nodes: Node<NodeData>[];
   edges: Edge[];
   onNodesChange: (changes: NodeChange[]) => void;
@@ -524,7 +524,6 @@ export const useCanvasStore = create<CanvasStoreState>((set, get) => {
       const selected = get().nodes.filter(node => selectedIds.has(node.id));
       if (selected.length < 2) return;
       get().takeSnapshot();
-      const first = selected[0];
       const width = (node: Node<NodeData>) => (node as Node<NodeData> & { measured?: { width?: number; height?: number } }).measured?.width ?? node.width ?? 180;
       const height = (node: Node<NodeData>) => (node as Node<NodeData> & { measured?: { width?: number; height?: number } }).measured?.height ?? node.height ?? 80;
       const left = Math.min(...selected.map(node => node.position.x));
@@ -656,12 +655,17 @@ const unsubscribers = [
   storeEvents.on('GROUP_CHANGED', () => {
     useCanvasStore.getState().clearSelection();
   }),
+  storeEvents.on('SIGNED_OUT', () => useCanvasStore.getState().reset()),
 ];
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => unsubscribers.forEach(unsubscribe => unsubscribe()));
+}
 
 let cachedNodes: Node<NodeData>[] | null = null;
 let cachedNodesById = new Map<string, Node<NodeData>>();
 
-export function selectNodesById(state: CanvasStoreState): ReadonlyMap<string, Node<NodeData>> {
+function selectNodesById(state: CanvasStoreState): ReadonlyMap<string, Node<NodeData>> {
   if (cachedNodes !== state.nodes) {
     cachedNodes = state.nodes;
     cachedNodesById = new Map(state.nodes.map((node) => [node.id, node]));
@@ -674,9 +678,6 @@ export function selectPrimarySelectedNode(state: CanvasStoreState): Node<NodeDat
   return primaryId ? selectNodesById(state).get(primaryId) ?? null : null;
 }
 
-export const selectPrimarySelectedNodeId = (state: CanvasStoreState): string | null =>
-  state.selection.primarySelectedNodeId;
-
 export const selectSelectedNodeIds = (state: CanvasStoreState): string[] =>
   state.selection.selectedNodeIds;
 
@@ -686,13 +687,4 @@ export const selectSelectedEdgeIds = (state: CanvasStoreState): string[] =>
 export function createIsNodeSelectedSelector(nodeId: string) {
   return (state: CanvasStoreState): boolean =>
     state.selection.selectedNodeIds.includes(nodeId);
-}
-
-export function createNodeByIdSelector(nodeId: string) {
-  return (state: CanvasStoreState): Node<NodeData> | null =>
-    selectNodesById(state).get(nodeId) ?? null;
-}
-
-export function unsubscribeCanvasEvents() {
-  unsubscribers.forEach((unsub) => unsub());
 }

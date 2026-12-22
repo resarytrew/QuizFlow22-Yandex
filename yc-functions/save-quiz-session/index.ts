@@ -1,10 +1,11 @@
+import { playableSql } from '../_shared/publication';
 import { AccountBlockedError } from '../_shared/auth';
 import { verifyAuth, ensureUser } from '../_shared/auth';
 import { query, queryOne } from '../_shared/db';
 import { corsHeaders, handleCors } from '../_shared/cors';
 
 export async function handler(event: any) {
-  const { httpMethod, headers, body, pathParameters } = event;
+  const { httpMethod, body, pathParameters } = event;
 
   if (httpMethod === 'OPTIONS') return handleCors(event);
 
@@ -48,7 +49,7 @@ async function createSession(body: string, user: any) {
 
   const quiz = await queryOne(
     `SELECT id FROM public.quizzes WHERE id = $1 AND deleted_at IS NULL
-       AND (visibility IN ('public', 'unlisted') OR user_id = $2)`,
+       AND (${playableSql} OR (visibility='private' AND user_id = $2))`,
     [quiz_id, user.id],
   );
   if (!quiz) return badRequest('Quiz not found');

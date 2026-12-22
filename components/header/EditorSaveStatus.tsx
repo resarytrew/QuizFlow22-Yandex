@@ -1,3 +1,4 @@
+import { publicationMessage } from '../../utils/publication';
 import { useEffect, useState } from "react";
 import { useQuizDataStore } from "../../store/useQuizDataStore";
 import { useAutosaveStore } from "../../store/useAutosaveStore";
@@ -27,9 +28,18 @@ export function EditorSaveStatus() {
   }[status];
   const reload = async () => {
     if (!id) return;
-    useAutosaveStore.getState().autosaveCurrentQuiz();
+    const key = useQuizDataStore.getState().editorKey;
+    const snapshot = JSON.stringify(buildCurrentQuizData());
+    if (!useAutosaveStore.getState().autosaveCurrentQuiz()) return;
     try {
-      useQuizDataStore.getState().loadQuiz((await api.getQuiz(id)) as Quiz);
+      const server = await api.getQuiz(id);
+      const state = useQuizDataStore.getState();
+      if (state.editorKey !== key || state.currentQuizId !== id) return;
+      if (snapshot !== JSON.stringify(buildCurrentQuizData())) {
+        setLoadError("Появились новые изменения. Повторите загрузку после завершения редактирования.");
+        return;
+      }
+      state.loadQuiz(server as Quiz);
       setLoadError("");
     } catch {
       setLoadError("Не удалось загрузить актуальную версию. Попробуйте снова.");
@@ -51,9 +61,7 @@ export function EditorSaveStatus() {
         <div className="absolute top-full right-0 mt-2 z-50 w-80 max-w-[90vw] rounded-xl border bg-white p-4 shadow-xl space-y-3">
           <strong>Сохранение и публикация</strong>
           <p>
-            {quiz?.has_published_version
-              ? "Участникам доступна одобренная версия."
-              : "Квиз ещё не опубликован в галерее."}
+            {publicationMessage(quiz)}
           </p>
           <p>
             {quiz?.moderation_status === "approved"
@@ -62,7 +70,7 @@ export function EditorSaveStatus() {
           </p>
           {(error || storageError || loadError) && (
             <p role="alert" className="text-red-700">
-              {error || storageError || loadError}
+              {storageError || loadError || error}
             </p>
           )}
           {status !== "conflict" && (

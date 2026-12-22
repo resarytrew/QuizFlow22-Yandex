@@ -14,7 +14,6 @@ export async function listSupportMessages(ticketId: string): Promise<SupportTick
 }
 
 export async function createSupportTicket(input: {
-  userId: string;
   email: string | null;
   subject: string;
   category: SupportTicketCategory;
@@ -30,7 +29,6 @@ export async function createSupportTicket(input: {
 
 export async function sendSupportMessage(
   ticketId: string,
-  userId: string,
   body: string,
 ): Promise<SupportTicketMessage> {
   return api.sendSupportMessage(ticketId, body);

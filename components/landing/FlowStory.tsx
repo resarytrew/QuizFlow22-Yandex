@@ -167,8 +167,10 @@ function StoryCanvas({
     <div
       ref={container}
       className="story-canvas"
+      role="group"
       aria-label="Пример графа: старт, три вопроса и четыре результата"
     >
+      <h2 className="sr-only">Пример схемы квиза</h2>
       <ReactFlow
         nodes={nodes}
         edges={storyEdges.map((edge) => ({
@@ -183,6 +185,8 @@ function StoryCanvas({
         minZoom={0.1}
         maxZoom={1.5}
         nodesConnectable={false}
+        nodesFocusable={false}
+        edgesFocusable={false}
         nodesDraggable={!compact}
         elementsSelectable={false}
         panOnDrag={false}
@@ -210,9 +214,9 @@ function StoryCanvas({
       <button
         className="story-fit"
         onClick={frame}
-        aria-label="Восстановить вид графа"
+        aria-label="Вся схема — восстановить вид графа"
       >
-        ↺ <span>Вся схема</span>
+        <span aria-hidden="true">↺</span> <span>Вся схема</span>
       </button>
     </div>
   );

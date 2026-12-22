@@ -8,9 +8,5 @@ import { Route as rootRoute } from './root';
 export const Route = createRoute({
   getParentRoute: () => rootRoute,
   id: '__publicShell',
-  component: PublicShellLayout,
+  component: Outlet,
 });
-
-function PublicShellLayout() {
-  return <Outlet />;
-}

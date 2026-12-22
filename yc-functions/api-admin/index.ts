@@ -40,7 +40,7 @@ import {
 } from "../_shared/admin";
 
 async function dispatchAdmin(event: any) {
-  const { httpMethod, headers, body, pathParameters } = event;
+  const { httpMethod, body, pathParameters } = event;
 
   if (httpMethod === "OPTIONS") return handleCors(event);
 

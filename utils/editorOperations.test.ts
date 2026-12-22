@@ -92,3 +92,44 @@ describe("editor graph operations", () => {
     ).toEqual([]);
   });
 });
+
+describe('answer validation', () => {
+  const data = {question:'Выберите ответы', answers:[{id:'a',text:'А'},{id:'b',text:'Б'},{id:'c',text:'В'}],
+    correctOptions:['a','b'], minSelections:1, maxSelections:2};
+  function check(handles:string[], fields:Record<string,unknown> = {}) {
+    return validateEditorGraph([
+      node('s','startNode'), node('q','multipleChoiceNode',{...data,...fields}), node('r','resultNode'),
+    ], [
+      {id:'s',source:'s',target:'q'},
+      ...handles.map(handle => ({id:handle,source:'q',sourceHandle:handle,target:'r'})),
+    ]);
+  }
+  it('accepts counted, binary and mixed links based on the reachable selection counts', () => {
+    expect(check(['correct-0','correct-1','correct-2'])).toEqual([]);
+    expect(check(['incorrect','correct'])).toEqual([]);
+    expect(check(['incorrect','correct-2'])).toEqual([]);
+    expect(check(['correct-1','correct-2'],{minSelections:2})).toEqual([]);
+    expect(check(['next'],{correctOptions:[]})).toEqual([]);
+    expect(check(['correct','correct-0']).some(issue => issue.message.includes('Верных ответов: 1'))).toBe(true);
+  });
+  it.each([
+    {answers:[null]}, {answers:{}}, {answers:[{id:5,text:false}]}, {correctOptions:['missing']},
+    {correctOptions:['a','a']}, {minSelections:3}, {maxSelections:1}, {minSelections:'bad'},
+  ])('reports malformed data without crashing the dialog %j', fields => {
+    expect(check(['default'],fields).some(issue => issue.severity === 'error' && issue.nodeId === 'q')).toBe(true);
+  });
+});
+
+it('requires the incorrect route for a full set with extra answers even when a zero-hit selection is impossible', () => {
+  const errors = validateEditorGraph([
+    node('s','startNode'),
+    node('q','multipleChoiceNode',{question:'Вопрос',answers:[{id:'a',text:'А'},{id:'b',text:'Б'},{id:'c',text:'В'}],
+      correctOptions:['a','b'],minSelections:2,maxSelections:3}),
+    node('r','resultNode'),
+  ], [
+    {id:'s',source:'s',target:'q'},
+    {id:'1',source:'q',target:'r',sourceHandle:'correct-1'},
+    {id:'2',source:'q',target:'r',sourceHandle:'correct-2'},
+  ]);
+  expect(errors.some(e => e.severity === 'error' && e.message.includes('Неверный ответ'))).toBe(true);
+});

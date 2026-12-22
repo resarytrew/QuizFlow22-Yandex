@@ -61,6 +61,7 @@ function normalizeTemplateId(value: unknown): QuizTemplateId {
 
 interface QuizDataStoreState {
   editorKey: string;
+  draftKey: string;
   quizDataBase: Partial<QuizData>;
   revision?: number;
   saveStatus: "idle" | "dirty" | "saving" | "saved" | "local" | "error" | "conflict";
@@ -81,7 +82,6 @@ interface QuizDataStoreState {
   updateDesignSettings: (settings: Partial<DesignSettings>) => void;
 
   userQuizzes: Quiz[];
-  setUserQuizzes: (quizzes: Quiz[]) => void;
   fetchUserQuizzes: (forceRefresh?: boolean) => Promise<void>;
   ensureQuizLoaded: (id: string) => Promise<Quiz | null>;
   isQuizzesLoading: boolean;
@@ -94,16 +94,12 @@ interface QuizDataStoreState {
   duplicateQuiz: (id: string) => Promise<string | null>;
   createNewQuiz: () => void;
   toggleQuizFavorite: (id: string) => Promise<void>;
-  updateQuizPublication: (
-    id: string,
-    data: { is_published: boolean; description?: string; cover_image_url?: string; keywords?: string[] }
-  ) => Promise<void>;
   updateQuizVisibility: (
     id: string,
     data: { visibility: QuizVisibility; description?: string; cover_image_url?: string; keywords?: string[] }
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   updateQuizPassport: (id: string, passport: QuizPassport) => Promise<void>;
-  cloneAndEditPublicQuiz: (publicQuiz: PublicQuiz) => Promise<string | null>;
+  cloneAndEditPublicQuiz: (publicQuiz: PublicQuiz, signal?: AbortSignal) => Promise<string | null>;
   autosaveQuiz: (opts?: { visibility?: QuizVisibility }) => Promise<string | null>;
 
   pendingTemplate: QuizTemplate | null;
@@ -116,6 +112,7 @@ interface QuizDataStoreState {
 
 const createInitialState = () => ({
   editorKey: crypto.randomUUID(),
+  draftKey: crypto.randomUUID() as string,
   quizDataBase: {} as Partial<QuizData>,
   revision: undefined as number | undefined,
   saveStatus: "idle" as QuizDataStoreState["saveStatus"],
@@ -150,12 +147,25 @@ const createInitialState = () => ({
   pendingTemplate: null as QuizTemplate | null,
 });
 
-const QUIZ_DATA_BATCH_SIZE = 8;
-let quizHydrationGeneration = 0;
+let listRequest: AbortController | undefined;
+let listOwner: string | undefined;
+function cancelList() {
+  listRequest?.abort();
+  listRequest = undefined;
+  listOwner = undefined;
+}
+
+const limitMessage = 'Достигнут лимит Free. Удалите один из трёх квизов или перейдите на PRO.';
+function isLimitError(error: unknown) {
+  return (error as {code?: string})?.code === 'quiz_limit_reached';
+}
 
 type QuizSummaryRow = Pick<Quiz, 'id' | 'name' | 'created_at' | 'updated_at'> &
-  Partial<Pick<Quiz, 'user_id' | 'published_at' | 'is_favorite' | 'moderation_status' | 'revision' | 'has_published_version'>> & {
+  Partial<Pick<Quiz, 'user_id' | 'published_at' | 'is_favorite' | 'moderation_status' | 'revision' | 'has_published_version' | 'node_count' | 'question_count'>> & {
     visibility?: QuizVisibility | string;
+    template_id?: string;
+    description?: string;
+    cover_image_url?: string;
   };
 
 function getErrorMessage(error: unknown): string {
@@ -183,29 +193,24 @@ export function createQuizSummary(row: QuizSummaryRow): Quiz {
     published_at: row.published_at,
     is_favorite: row.is_favorite || false,
     visibility: normalizeQuizVisibility(row.visibility),
+    node_count: row.node_count,
+    question_count: row.question_count,
     quiz_data_loaded: false,
     quiz_data: {
       nodes: [],
       edges: [],
       globalTimer: defaults.globalTimer,
       designSettings: defaults.designSettings,
-      templateId: 'default',
+      templateId: normalizeTemplateId(row.template_id),
+      description: row.description,
+      cover_image_url: row.cover_image_url,
       currentQuizName: row.name,
     },
   };
 }
 
-export function mergeQuizDetails(
-  quizzes: Quiz[],
-  details: Array<Pick<Quiz, 'id' | 'quiz_data'>>
-): Quiz[] {
-  const detailsById = new Map(details.map((quiz) => [quiz.id, quiz.quiz_data]));
-  return quizzes.map((quiz) => {
-    const quizData = detailsById.get(quiz.id);
-    return quizData
-      ? { ...quiz, quiz_data: quizData, quiz_data_loaded: true }
-      : quiz;
-  });
+function currentAccount() {
+  return useAuthStore.getState().session?.user.id;
 }
 
 export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
@@ -226,83 +231,51 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
     set({ designSettings: after });
   },
 
-  setUserQuizzes: (quizzes) => set({ userQuizzes: quizzes }),
   setAnalyticsQuizId: (id) => set({ analyticsQuizId: id }),
   setPendingTemplate: (data) => set({ pendingTemplate: data }),
 
   fetchUserQuizzes: async (forceRefresh = false) => {
-    const session = useAuthStore.getState().session;
-    const { userQuizzes } = get();
-    if (!session) return;
-    if (!forceRefresh && userQuizzes.length > 0) return;
-
-    set({ isQuizzesLoading: true });
+    const userId = useAuthStore.getState().session?.user.id;
+    if (!userId) return;
+    if (listOwner === userId && !forceRefresh && (listRequest || get().userQuizzes.length)) return;
+    const switchedAccount = listOwner !== userId;
+    cancelList();
+    listOwner = userId;
+    const controller = new AbortController();
+    listRequest = controller;
+    const active = () => !controller.signal.aborted && useAuthStore.getState().session?.user.id === userId;
+    set({ isQuizzesLoading: true, ...(switchedAccount ? { userQuizzes: [] } : {}) });
     try {
-      const data = await api.listQuizzes();
-      const previousById = new Map(
-        get().userQuizzes.map((quiz) => [quiz.id, quiz])
-      );
-      const summaries: Quiz[] = (data ?? []).map((row) => {
-        const previous = previousById.get(row.id);
-        return previous &&
-          previous.quiz_data_loaded !== false &&
-          previous.updated_at === row.updated_at
-          ? { ...previous, ...row, visibility: normalizeQuizVisibility(row.visibility ?? previous.visibility) }
-          : createQuizSummary(row);
-      });
-
-      set({ userQuizzes: summaries, isQuizzesLoading: false });
-      const userId = session.user.id;
-      const generation = ++quizHydrationGeneration;
-
-      void (async () => {
-        for (
-          let index = 0;
-          index < summaries.length;
-          index += QUIZ_DATA_BATCH_SIZE
-        ) {
-          if (
-            generation !== quizHydrationGeneration ||
-            useAuthStore.getState().session?.user.id !== userId
-          ) {
-            return;
-          }
-
-          const batch = summaries
-            .slice(index, index + QUIZ_DATA_BATCH_SIZE)
-            .filter((quiz: Quiz) => quiz.quiz_data_loaded === false);
-          if (batch.length === 0) continue;
-
-          const loaded: Array<Pick<Quiz, 'id' | 'quiz_data'>> = [];
-          for (const quiz of batch) {
-            try {
-              const full = await api.getQuiz(quiz.id);
-              loaded.push({ id: full.id, quiz_data: full.quiz_data });
-            } catch (err) {
-              console.warn('Failed to load quiz data:', quiz.id, err);
-            }
-          }
-
-          if (generation !== quizHydrationGeneration) return;
-
-          set((state) => ({
-            userQuizzes: mergeQuizDetails(state.userQuizzes, loaded),
-          }));
+      const data = await api.listQuizzes(undefined, controller.signal);
+      if (!active()) return;
+      const byId = new Map(get().userQuizzes.map(quiz => [quiz.id, quiz]));
+      const summaries = data.map(row => {
+        const previous = byId.get(row.id);
+        if (previous && previous.quiz_data_loaded !== false && previous.updated_at === row.updated_at) {
+          return { ...previous, ...row, user_id: userId, visibility: normalizeQuizVisibility(row.visibility) };
         }
-      })();
-    } catch (e: unknown) {
-      toast.error('Ошибка загрузки квизов: ' + getErrorMessage(e));
+        return createQuizSummary({ ...row, user_id: userId });
+      });
+      set({ userQuizzes: summaries });
+    } catch (error) {
+      if (active()) toast.error('Ошибка загрузки квизов: ' + getErrorMessage(error));
     } finally {
-      set({ isQuizzesLoading: false });
+      if (listRequest === controller) {
+        listRequest = undefined;
+        set({ isQuizzesLoading: false });
+      }
     }
   },
 
   ensureQuizLoaded: async (id) => {
-    const cached = get().userQuizzes.find((quiz) => quiz.id === id);
+    const account = useAuthStore.getState().session?.user.id;
+    if (!account) return null;
+    const cached = get().userQuizzes.find((quiz) => quiz.id === id && quiz.user_id === account);
     if (cached && cached.quiz_data_loaded !== false) return cached;
 
     try {
       const data = await api.getQuiz(id);
+      if (account !== currentAccount() || data.user_id !== account) return null;
       const loadedQuiz = { ...(data as Quiz), quiz_data_loaded: true };
       set((state) => ({
         userQuizzes: state.userQuizzes.map((quiz) =>
@@ -311,7 +284,7 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
       }));
       return loadedQuiz;
     } catch {
-      toast.error('Ошибка загрузки квиза');
+      if (account === currentAccount()) toast.error('Ошибка загрузки квиза');
       return null;
     }
   },
@@ -361,12 +334,15 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
 
     try {
       await api.deleteQuiz(id);
+      if (session.user.id !== currentAccount()) return;
       toast.success('Квиз удалён');
       if (currentQuizId === id) {
         set({ currentQuizId: null });
       }
     } catch (e: unknown) {
-      set({ userQuizzes: prevQuizzes });
+      if (session.user.id !== currentAccount()) return;
+      const deleted = prevQuizzes.find(q => q.id === id);
+      if (deleted) set(s => ({ userQuizzes: [deleted, ...s.userQuizzes.filter(q => q.id !== id)] }));
       toast.error('Ошибка удаления: ' + getErrorMessage(e));
     }
   },
@@ -374,7 +350,7 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
   duplicateQuiz: async (id): Promise<string | null> => {
     const session = useAuthStore.getState().session;
     const quiz = await get().ensureQuizLoaded(id);
-    if (!quiz || !session) return null;
+    if (!quiz || !session || session.user.id !== currentAccount()) return null;
 
     const newName = `${quiz.name} (Копия)`;
     const sourceVisibility: QuizVisibility = 'private';
@@ -385,6 +361,7 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
         quiz_data: quiz.quiz_data,
         visibility: sourceVisibility,
       });
+      if (session.user.id !== currentAccount()) return null;
 
       set((s) => ({
         userQuizzes: [data as Quiz, ...s.userQuizzes],
@@ -392,7 +369,8 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
       toast.success('Квиз дублирован');
       return data.id;
     } catch (e: unknown) {
-      if (/visibility_requires_pro/i.test(getErrorMessage(e))) {
+      if (isLimitError(e)) toast.error(limitMessage);
+      else if (/visibility_requires_pro/i.test(getErrorMessage(e))) {
         toast.error('Дублирование с этим уровнем доступа требует PRO');
       } else {
         toast.error('Ошибка дублирования');
@@ -424,89 +402,80 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
     });
 
     try {
-      const saved=await api.updateQuiz(id, { is_favorite: newVal });
-      set(s=>({revision:s.currentQuizId===id?saved.revision:s.revision,userQuizzes:s.userQuizzes.map(q=>q.id===id?{...q,revision:saved.revision}:q)}));
+      const saved = await api.updateQuiz(id, { is_favorite: newVal, expected_revision: quiz.revision });
+      if (session.user.id !== currentAccount()) return;
+      set(s => ({
+        revision: s.currentQuizId === id && s.revision === quiz.revision ? saved.revision : s.revision,
+        userQuizzes: s.userQuizzes.map(q => q.id === id && q.revision === quiz.revision
+          ? { ...q, revision: saved.revision, updated_at: saved.updated_at } : q),
+      }));
     } catch {
+      if (session.user.id !== currentAccount()) return;
       set({
         userQuizzes: get().userQuizzes.map((q) =>
           q.id === id ? { ...q, is_favorite: !newVal } : q
         ),
       });
-      console.warn('Network error syncing favorite');
+      toast.error('Не удалось обновить избранное. Обновите список квизов.');
     }
   },
 
-  updateQuizPublication: async (id, data) => {
-    return get().updateQuizVisibility(id, {
-      visibility: data.is_published ? 'public' as const : 'private' as const,
-      description: data.description,
-      cover_image_url: data.cover_image_url,
-      keywords: data.keywords,
-    });
-  },
-
   updateQuizVisibility: async (id, data) => {
-    const session = useAuthStore.getState().session;
-    if (!session) return;
-
+    const account = currentAccount();
+    if (!account) return false;
     const quiz = await get().ensureQuizLoaded(id);
-    if (!quiz) return;
+    if (!quiz || account !== currentAccount()) return false;
 
-    const updatedQuizData = {
-      ...quiz.quiz_data,
+    // The server merges metadata into the document under the revision guard.
+    // Never replace a full graph using a list summary or stale copy.
+    const metadata = {
       ...(data.description !== undefined && { description: data.description }),
       ...(data.cover_image_url !== undefined && { cover_image_url: data.cover_image_url }),
       ...(data.keywords !== undefined && { keywords: normalizeQuizKeywords(data.keywords) }),
     };
-
     try {
       const saved = await api.updateQuiz(id, {
         visibility: data.visibility,
         expected_revision: quiz.revision,
-        quiz_data: updatedQuizData,
+        quiz_data: metadata,
       });
-
-      set((s) => ({
-        userQuizzes: s.userQuizzes.map((q): Quiz =>
-          q.id === id
-            ? {
-                ...q,
-                revision: saved.revision,
-                has_published_version: saved.has_published_version,
-                visibility: saved.visibility as QuizVisibility,
-                moderation_status: saved.moderation_status,
-                is_published: saved.visibility === 'public' && (saved.has_published_version === true || saved.moderation_status === 'approved'),
-                published_at: saved.published_at,
-                quiz_data: updatedQuizData,
-              }
-            : q
-        ),
-        quizDataBase: s.currentQuizId === id ? saved.quiz_data : s.quizDataBase,
-        revision: s.currentQuizId === id ? saved.revision : s.revision,
-        currentQuizVisibility: s.currentQuizId === id ? data.visibility : s.currentQuizVisibility,
+      if (account !== currentAccount()) return false;
+      set(s => ({
+        userQuizzes: s.userQuizzes.map(q => q.id === id
+          ? { ...saved, quiz_data_loaded: true, visibility: normalizeQuizVisibility(saved.visibility), user_id: account }
+          : q),
+        ...(s.currentQuizId === id && s.revision === quiz.revision ? {
+          quizDataBase: { ...s.quizDataBase, ...metadata },
+          revision: saved.revision,
+          currentQuizVisibility: data.visibility,
+        } : {}),
       }));
       toast.success('Настройки доступа обновлены');
-    } catch (e: unknown) {
-      if (/visibility_requires_pro/i.test(getErrorMessage(e))) {
+      return true;
+    } catch (error) {
+      if (account !== currentAccount()) return false;
+      if (/visibility_requires_pro/i.test(getErrorMessage(error))) {
         toast.error('Этот уровень доступа доступен только с подпиской PRO');
+      } else if (/revision_conflict/.test(getErrorMessage(error))) {
+        toast.error('Квиз изменён в другой вкладке. Обновите список перед повторным сохранением.');
+        void get().fetchUserQuizzes(true);
       } else {
-        toast.error('Ошибка обновления доступа: ' + getErrorMessage(e));
+        toast.error('Ошибка обновления доступа: ' + getErrorMessage(error));
       }
+      return false;
     }
   },
 
   updateQuizPassport: async (id, passportData) => {
+    const account = currentAccount();
     const quiz = await get().ensureQuizLoaded(id);
-    if (!quiz) return;
-
-    const updatedQuizData = {
-      ...quiz.quiz_data,
-      passport: passportData,
-    };
-
+    if (!quiz || !account || account !== currentAccount()) return;
     try {
-      const saved = await api.updateQuiz(id, { quiz_data: updatedQuizData, expected_revision: quiz.revision });
-      if (get().currentQuizId === id) set({ quizDataBase: saved.quiz_data, revision: saved.revision });
+      const saved = await api.updateQuiz(id, { quiz_data: {passport: passportData}, expected_revision: quiz.revision });
+      if (account !== currentAccount()) return;
+      if (get().currentQuizId === id && get().revision === quiz.revision) {
+        set({ quizDataBase: { ...get().quizDataBase, passport: passportData }, revision: saved.revision });
+      }
       toast.success('Паспорт квиза сохранен');
       get().fetchUserQuizzes(true);
     } catch {
@@ -514,42 +483,48 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
     }
   },
 
-  cloneAndEditPublicQuiz: async (publicQuiz): Promise<string | null> => {
+  cloneAndEditPublicQuiz: async (publicQuiz, signal): Promise<string | null> => {
     const session = useAuthStore.getState().session;
     if (!session) return null;
 
     const newName = `${publicQuiz.name} (Копия)`;
 
     try {
-      const source = publicQuiz.is_summary ? await api.getQuiz(publicQuiz.id) : publicQuiz;
+      const source = publicQuiz.is_summary ? await api.getQuiz(publicQuiz.id, 'player') : publicQuiz;
+      if (signal?.aborted || session.user.id !== currentAccount()) return null;
       const data = await api.createQuiz({
         name: newName,
         quiz_data: source.quiz_data,
         visibility: 'private',
       });
 
+      if (signal?.aborted || session.user.id !== currentAccount()) return null;
       toast.success('Квиз скопирован в вашу коллекцию');
       set((s) => ({
         userQuizzes: [data as Quiz, ...s.userQuizzes],
       }));
       get().loadQuiz(data as Quiz);
       return data.id;
-    } catch {
-      toast.error('Ошибка копирования квиза');
+    } catch (error) {
+      if (signal?.aborted || session.user.id !== currentAccount()) return null;
+      toast.error(isLimitError(error) ? limitMessage : 'Ошибка копирования квиза');
       return null;
     }
   },
 
   restoreFromAutosave: (data) => {
+    const current = get();
+    if (data.currentQuizId !== current.currentQuizId) return;
     const defaults = createInitialState();
-    storeEvents.emit('AUTOSAVE_RESTORE', data);
+    // A checkpoint only supplies content. The loaded revision guards the next
+    // write, including restores of older backups without a revision field.
+    const conflict = current.saveStatus === "conflict";
     set({
       editorKey: crypto.randomUUID(),
+      draftKey: data.draftKey ?? defaults.draftKey,
       quizDataBase: data.quizDataBase || {},
-      currentQuizVisibility: data.currentQuizVisibility ?? "private",
-      saveStatus: "dirty",
-      saveError: null,
-      currentQuizId: data.currentQuizId ?? null,
+      saveStatus: conflict ? "conflict" : "dirty",
+      saveError: conflict ? current.saveError : null,
       globalTimer: {
         ...defaults.globalTimer,
         ...(data.globalTimer ?? {}),
@@ -560,14 +535,15 @@ export const useQuizDataStore = create<QuizDataStoreState>((set, get) => ({
     });
   },
 
-  reset: () => set(createInitialState()),
+  reset: () => { cancelList(); set(createInitialState()); },
 }));
 
 
 /** Preserve document extensions; transient selection/drag state is never content. */
-export function buildCurrentQuizData(): QuizData {
-  const state = useQuizDataStore.getState();
-  const canvas = useCanvasStore.getState();
+export function buildCurrentQuizData(
+  state: Pick<QuizDataStoreState, 'quizDataBase' | 'globalTimer' | 'designSettings' | 'templateId' | 'currentQuizName'> = useQuizDataStore.getState(),
+  canvas: Pick<ReturnType<typeof useCanvasStore.getState>, 'nodes' | 'edges'> = useCanvasStore.getState(),
+): QuizData {
   return {
     ...state.quizDataBase,
     nodes: canvas.nodes.map(n => {
@@ -583,6 +559,10 @@ storeEvents.on('DESIGN_HISTORY_RESTORE', designSettings => {
   useQuizDataStore.setState({ designSettings });
 });
 
+export function savedQuizName(name?: string) {
+  return name?.trim() || 'Без названия';
+}
+
 let saveQueue: Promise<unknown> = Promise.resolve();
 function persistEditor(opts: { visibility?: QuizVisibility } | undefined, manual: boolean): Promise<string | null> {
   const captured = useQuizDataStore.getState();
@@ -592,7 +572,7 @@ function persistEditor(opts: { visibility?: QuizVisibility } | undefined, manual
     if (manual) toast.error('Войдите, чтобы сохранить квиз на сервере');
     return Promise.resolve(null);
   }
-  const payload = { name: captured.currentQuizName.trim() || 'Без названия', quiz_data: buildCurrentQuizData() };
+  const payload = { name: savedQuizName(captured.currentQuizName), quiz_data: buildCurrentQuizData() };
   const task = async () => {
     const current = useQuizDataStore.getState();
     if (useAuthStore.getState().session?.user.id !== account) return null;
@@ -615,14 +595,19 @@ function persistEditor(opts: { visibility?: QuizVisibility } | undefined, manual
           lastServerSave: saved.updated_at, saveStatus: JSON.stringify(buildCurrentQuizData()) === JSON.stringify(payload.quiz_data) ? 'saved' as const : 'dirty' as const, saveError: null,
         } : {}),
       }));
+      if (!id) storeEvents.emit('QUIZ_CREATED', {
+        draftKey: captured.draftKey, quizId: saved.id, revision: saved.revision,
+        visibility: saved.visibility as QuizVisibility,
+      });
       if (manual) toast.success('Сохранено на сервере');
       return saved.id;
     } catch (error) {
       const conflict = /revision_conflict/.test(getErrorMessage(error));
-      const message = conflict ? 'Квиз изменён в другой вкладке. Сохраните копию в файл и загрузите актуальную версию.' : 'Не удалось сохранить на сервере. Изменения остаются на устройстве.';
+      const message = isLimitError(error) ? limitMessage : conflict ? 'Квиз изменён в другой вкладке. Сохраните копию в файл и загрузите актуальную версию.' : 'Не удалось сохранить на сервере. Изменения остаются на устройстве.';
+      if (useAuthStore.getState().session?.user.id !== account) return null;
       if (useQuizDataStore.getState().editorKey === captured.editorKey)
         useQuizDataStore.setState({ saveStatus: conflict ? 'conflict' : 'error', saveError: message });
-      if (manual) toast.error(message);
+      if (manual || isLimitError(error)) toast.error(message);
       return null;
     }
   };
@@ -630,3 +615,6 @@ function persistEditor(opts: { visibility?: QuizVisibility } | undefined, manual
   saveQueue = result;
   return result;
 }
+
+storeEvents.on('SIGNED_OUT', () => useQuizDataStore.getState().reset());
+storeEvents.on('AUTOSAVE_RESTORE', data => useQuizDataStore.getState().restoreFromAutosave(data));

@@ -1,19 +1,57 @@
-import { fileURLToPath } from "node:url";
-import { createServer as createHttpServer } from "node:http";
-import { createServer as createViteServer } from "vite";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createLocalServer } from "./local-server.mjs";
 import { createRequire } from "node:module";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 const require = createRequire(
   new URL("../yc-functions/package.json", import.meta.url),
 );
+if (!['127.0.0.1','localhost','::1'].includes(process.env.PG_HOST ?? ''))
+  throw new Error('Integration tests require an isolated local PostgreSQL host');
 if (process.env.PG_DATABASE !== "quizflow_admin_test")
   throw new Error("E2E requires isolated quizflow_admin_test database");
 process.env.PG_DISABLE_SSL = "true";
 process.env.AUTH_COOKIE_SECURE = "false";
 process.env.SESSION_PEPPER = "admin-e2e-test";
-process.env.VITE_API_URL = "/api";
-process.env.ALLOWED_ORIGINS = "http://127.0.0.1:4178";
+process.env.OTP_PEPPER = "admin-e2e-test";
+// A second loopback port makes Chromium enforce CORS without interception.
+const client = createServer((_req, res) => res.writeHead(200, {
+  "Content-Type": "text/html",
+  "Content-Security-Policy": "default-src 'none'; connect-src http://127.0.0.1:4178",
+}).end("<!doctype html><title>Local CORS probe</title>"));
+client.listen(0, "127.0.0.1");
+await once(client, "listening");
+const clientOrigin = "http://127.0.0.1:" + client.address().port;
+const origin = "http://127.0.0.1:4178";
+process.env.FRONTEND_URL = origin;
+process.env.ALLOWED_ORIGINS = origin + "," + clientOrigin;
+// No server-side fetch in this process may reach an external service.
+const payments = new Map();
+globalThis.fetch = async (input, options = {}) => {
+  const url = new URL(input);
+  if (url.origin !== 'https://api.yookassa.ru') throw Error('Unexpected upstream in browser test');
+  if (options.method === 'POST' && url.pathname === '/v3/payments') {
+    const { amount, metadata, confirmation, payment_method_data } = JSON.parse(options.body);
+    const target = new URL(confirmation.return_url);
+    if (target.origin !== origin || !/^#\/billing\/return\?orderId=[\da-f-]{36}$/i.test(target.hash))
+      throw Error('Unexpected checkout destination');
+    const canceled = payment_method_data?.type === 'sbp';
+    const id = randomUUID();
+    payments.set('/v3/payments/' + id, {
+      id, status: canceled ? 'canceled' : 'succeeded', paid: !canceled, amount, metadata,
+    });
+    target.searchParams.set('utm_source', 'simulator');
+    return Response.json({id, confirmation: {confirmation_url:target.href}});
+  }
+  const record = payments.get(url.pathname);
+  if (record && (options.method ?? 'GET') === 'GET') return Response.json(record);
+  throw Error('Unexpected payment request in browser test');
+};
+process.env.YOOKASSA_SHOP_ID = 'test-shop';
+process.env.YOOKASSA_SECRET_KEY = 'test-only';
+// Resolve both release artifacts before resetting the dedicated test schema.
+const server = await createLocalServer({adminTest:true});
 const { Pool } = require("pg");
 const db = new Pool({
   host: process.env.PG_HOST,
@@ -32,8 +70,8 @@ for (const path of [
     "yc-functions/migrations/007_editor_versions.sql",
 ])
   await db.query(readFileSync(path, "utf8"));
-const fixtures = {};
-for (const role of ["owner", "admin", "moderator", "support", "user"]) {
+const fixtures = {clientOrigin};
+for (const role of ["owner", "admin", "moderator", "support", "user", "buyerDesktop", "buyerMobile"]) {
   const id = randomUUID(),
     token = randomBytes(32).toString("base64url");
   await db.query(
@@ -44,7 +82,7 @@ for (const role of ["owner", "admin", "moderator", "support", "user"]) {
     "INSERT INTO public.profiles(user_id,account_code,display_name) VALUES($1,$2,$3)",
     [id, String(200000 + Object.keys(fixtures).length), "E2E " + role],
   );
-  if (role !== "user")
+  if (["owner", "admin", "moderator", "support"].includes(role))
     await db.query(
       "INSERT INTO public.admin_staff(user_id,role) VALUES($1,$2)",
       [id, role],
@@ -74,49 +112,11 @@ fixtures.report = (
   )
 ).rows[0];
 fixtures.payment=(await db.query("INSERT INTO public.payments(user_id,plan_id,amount_kopecks,provider_payment_id) VALUES($1,'pro_monthly',39900,'e2e-payment-only') RETURNING id",[fixtures.user.id])).rows[0];
-const originalFetch=globalThis.fetch;
-globalThis.fetch=async (input,options)=>{
- if(String(input)==='https://api.yookassa.ru/v3/payments/e2e-payment-only') return new Response(JSON.stringify({id:'e2e-payment-only',status:'succeeded',paid:true,amount:{value:'399.00',currency:'RUB'},metadata:{user_id:fixtures.user.id,plan_id:'pro_monthly'}}),{status:200,headers:{'content-type':'application/json'}});
- return originalFetch(input,options);
-};
+payments.set('/v3/payments/e2e-payment-only', {
+  id:'e2e-payment-only',status:'succeeded',paid:true,amount:{value:'399.00',currency:'RUB'},
+  metadata:{user_id:fixtures.user.id,plan_id:'pro_monthly'},
+});
 await db.end();
 mkdirSync(".cache", { recursive: true });
 writeFileSync(".cache/admin-e2e.json", JSON.stringify(fixtures));
-const { build } = require("esbuild");
-await build({
-  entryPoints: ["yc-functions/api-router/index.ts"],
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  outfile: ".cache/admin-e2e-router.cjs",
-});
-const { handler } = require(
-  fileURLToPath(new URL("../.cache/admin-e2e-router.cjs", import.meta.url)),
-);
-const vite = await createViteServer({
-  server: { middlewareMode: true },
-  appType: "spa",
-});
-const server = createHttpServer(async (req, res) => {
-  if (req.url.startsWith("/api/")) {
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    const url = new URL(req.url, "http://127.0.0.1:4178");
-    const result = await handler({
-      httpMethod: req.method,
-      path: url.pathname,
-      headers: req.headers,
-      body,
-      queryStringParameters: Object.fromEntries(url.searchParams),
-      requestContext: { http: { sourceIp: "127.0.0.1" } },
-    });
-    res.writeHead(result.statusCode, result.headers);
-    res.end(result.body);
-    return;
-  }
-  vite.middlewares(req, res, () => {
-    res.writeHead(404);
-    res.end();
-  });
-});
 server.listen(4178, "127.0.0.1");

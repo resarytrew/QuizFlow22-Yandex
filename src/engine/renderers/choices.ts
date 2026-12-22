@@ -1,3 +1,5 @@
+import { choiceHandle } from '../choiceHandle.js';
+import { edgesFrom } from '../indexing';
 import type { Answer } from "../types";
 import type { NodeRenderer } from "./types";
 import { createActionButton } from "./common";
@@ -73,7 +75,12 @@ export const renderQuestion: NodeRenderer = (node, controls, context) => {
         answer.isCorrect ? "correctAnswer" : "incorrectAnswer",
         data.soundSettings?.onButtonPress,
       );
-      setTimeout(() => context.continueFrom(node, answer.id ?? String(index)), 260);
+      setTimeout(() => {
+        if (context.continueFrom(node, answer.id ?? String(index))) return;
+        button.classList.remove("selected", "confirm-flash");
+        button.setAttribute("aria-pressed", "false");
+        for (const item of buttons) item.disabled = false;
+      }, 260);
     });
     buttons.push(button);
     controls.appendChild(button);
@@ -114,17 +121,11 @@ export const renderMultipleChoice: NodeRenderer = (node, controls, context) => {
   });
 
   confirmButton = createActionButton(data.buttonText ?? "Подтвердить", () => {
-    const correct = (data.correctOptions ?? []).map(String);
-    const values = [...selected].map(String);
-    if (values.length < min || values.length > max) return;
-
-    const hits = values.filter((id) => correct.includes(id)).length;
-    const hasWrong = values.some((id) => !correct.includes(id));
-    const isCorrect = hits === correct.length && !hasWrong && values.length === correct.length;
-    context.playSound(isCorrect ? "correctAnswer" : "incorrectAnswer");
-    if (!context.continueFrom(node, `correct-${hits}`)) {
-      context.continueFrom(node, isCorrect ? "correct" : "incorrect");
-    }
+    if (selected.size < min || selected.size > max) return;
+    const handles = (edgesFrom[node.id] ?? []).map(edge => edge.sourceHandle);
+    const { handle, exact } = choiceHandle(data, selected, handles);
+    context.playSound(exact ? "correctAnswer" : "incorrectAnswer");
+    context.continueFrom(node, handle);
   });
   updateConfirm();
   controls.appendChild(confirmButton);

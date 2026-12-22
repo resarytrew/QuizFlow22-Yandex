@@ -278,6 +278,16 @@ const economicTemplate = `
             color: var(--bg-dark);
             text-shadow: none;
         }
+        @media (max-width: 800px) {
+            body { padding: 12px; display: block; overflow-wrap: anywhere; }
+            #quiz-container { height: auto; }
+            #metrics-dashboard-container { flex-wrap: wrap; }
+            #main-content { display: flex; flex-direction: column; min-width: 0; }
+            #mission-panel, #sidebar, #quiz-view { min-width: 0; max-width: 100%; }
+            #quiz-view { padding-right: 0; }
+            #mission-panel h2 { font-size: 1.6rem; }
+            button.option { display: block; width: 100%; min-height: 44px; }
+        }
     </style>
 </head>
 <body>

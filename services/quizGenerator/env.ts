@@ -1,5 +1,5 @@
 // Читаем env один раз — Vite заменяет эти вызовы статически
-const _apiUrl = import.meta.env.VITE_API_URL ?? "";
+const _apiUrl = import.meta.env.VITE_API_URL?.trim() || "/api";
 
 /**
  * Принимает опциональный override для тестирования.

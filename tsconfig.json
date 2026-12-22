@@ -17,6 +17,8 @@
     "noEmit": true,
 
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "noImplicitAny": true,
     "strictNullChecks": true,
     "strictFunctionTypes": true,
@@ -30,5 +32,8 @@
 
     "useDefineForClassFields": true
   },
-  "exclude": ["yc-functions/**", "legacy/**", "dokuments/**"]
+  "exclude": [
+    "node_modules", "dist", "dist-ssr", ".generated", ".cache", "coverage",
+    "playwright-report", "test-results", "yc-functions/**", "legacy/**", "dokuments/**"
+  ]
 }

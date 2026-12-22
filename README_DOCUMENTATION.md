@@ -1,3 +1,7 @@
+> **Архив проекта.** Ниже сохранена история прежней архитектуры. Команды Supabase, старые сборки движка, параметры CI и шаги публикации утратили актуальность. Не запускайте их на действующем проекте.
+>
+> [Запуск и тесты](README.md) · [Движок](QUIZ_ENGINE_ARCHITECTURE.md) · [Тарифы](SUBSCRIPTIONS.md) · [Выпуск и откат](deploy/README.md)
+
 # Поток / Поток — Визуальный конструктор ветвящихся квизов
 
 Содержание
@@ -2169,6 +2173,8 @@ import dompurifySource from "dompurify/dist/purify.min.js?raw";
 
 ## 20. Деплой в Yandex Cloud
 
+> Исторические примеры. Актуальные скрипты используют [план размещения](deploy/static-files.mjs) и сохраняют ранее загруженные файлы.
+
 ### Архитектура
 
 ```
@@ -2267,7 +2273,7 @@ AWS_DEFAULT_REGION=ru-central1
 1. Проверяет `.env`
 2. `npm ci`
 3. `npm run build`
-4. `aws s3 sync dist/ s3://$YC_BUCKET --endpoint-url=$AWS_ENDPOINT_URL --delete --cache-control "public, max-age=31536000, immutable"`
+4. В прежнем процессе синхронизация удаляла отсутствующие в сборке объекты и устанавливала для всего сайта годовой кэш. Этот способ больше не используется.
 
 #### 5. CI/CD через GitHub Actions
 

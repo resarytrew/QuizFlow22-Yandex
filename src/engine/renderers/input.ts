@@ -1,3 +1,4 @@
+import { textAnswerMatches } from '../branchRules.js';
 import type { NodeRenderer } from "./types";
 import { createActionButton } from "./common";
 import { getState, setVariable } from "../state";
@@ -40,15 +41,12 @@ export const renderTextInput: NodeRenderer = (node, controls, context) => {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "text-field";
+  input.setAttribute("aria-label", node.data.question || "Ваш ответ");
   input.placeholder = data.placeholder ?? "Ваш ответ...";
   controls.appendChild(input);
 
   const button = createActionButton(data.buttonText ?? "Проверить", () => {
-    const actual = input.value.trim().toLowerCase();
-    const accepted = data.acceptedAnswers ?? [data.keyword ?? ""];
-    const correct = accepted.some(
-      (answer: unknown) => actual === String(answer).trim().toLowerCase(),
-    );
+    const correct = textAnswerMatches(data, input.value);
     context.playSound(correct ? "correctAnswer" : "incorrectAnswer");
     context.continueFrom(node, correct ? "correct" : "incorrect");
   });

@@ -1,8 +1,10 @@
+import { storeEvents } from './storeEvents';
 import { create } from 'zustand';
 import { authClient, type AuthUser } from '../services/authClient';
 
 interface AuthStoreState {
   authInitialized: boolean;
+  authRevision: number;
   user: AuthUser | null;
   session: { user: AuthUser } | null;
   isAuthenticated: boolean;
@@ -14,36 +16,33 @@ interface AuthStoreState {
 
 const initialState = {
   authInitialized: false,
+  authRevision: 0,
   user: null as AuthUser | null,
   session: null as { user: AuthUser } | null,
   isAuthenticated: false,
 };
 
-export const useAuthStore = create<AuthStoreState>((set) => ({
+export const useAuthStore = create<AuthStoreState>((set, get) => ({
   ...initialState,
   setAuthInitialized: (initialized) => set({ authInitialized: initialized }),
-  setUser: (user) => set({ user, session: user ? { user } : null, isAuthenticated: Boolean(user) }),
-  signOut: async () => {
-    try {
-      await authClient.logout().catch((error) => console.warn('Logout request failed:', error));
-      const stores = await Promise.all([
-        import('./useCanvasStore'), import('./useUIStore'), import('./useQuizDataStore'),
-        import('./useAIStore'), import('./useAutosaveStore'), import('./useEntitlementStore'), import('./useAdminStore'),
-      ]);
-      const [canvas, ui, quiz, ai, autosave, entitlement, admin] = stores;
-      canvas.useCanvasStore.getState().reset();
-      quiz.useQuizDataStore.getState().reset();
-      ai.useAIStore.getState().reset();
-      autosave.useAutosaveStore.getState().reset();
-      entitlement.useEntitlementStore.getState().reset();
-      admin.useAdminStore.getState().reset();
-      ui.useUIStore.getState().reset();
-    } finally {
-      set({ user: null, session: null, isAuthenticated: false, authInitialized: true });
-    }
-    const { router } = await import('../src/router');
-    await router.invalidate();
-    await router.navigate({ to: '/', replace: true });
+  setUser: (user) => {
+    const previous = get().user;
+    if (previous && previous.id !== user?.id) storeEvents.emit('SIGNED_OUT');
+    set({ user, session: user ? { user } : null, isAuthenticated: Boolean(user), authRevision: get().authRevision + 1 });
   },
-  reset: () => set(initialState),
+  signOut: async () => {
+    const revision = get().authRevision + 1;
+    set({ authRevision: revision });
+    try {
+      await authClient.logout();
+    } catch (error) {
+      console.warn('Logout request failed:', error);
+    }
+    if (get().authRevision !== revision) return;
+    // Clear even lazy stores already in memory if the network is offline.
+    storeEvents.emit('SIGNED_OUT');
+    set({ user: null, session: null, isAuthenticated: false, authInitialized: true, authRevision: revision + 1 });
+    storeEvents.emit('RETURN_HOME');
+  },
+  reset: () => set({ ...initialState, authRevision: get().authRevision + 1 }),
 }));

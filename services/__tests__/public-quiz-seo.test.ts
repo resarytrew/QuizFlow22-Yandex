@@ -16,6 +16,15 @@ describe('public quiz search pages', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('<sitemapindex');
     expect((await get('/quizzes/')).headers.Location).toBe('https://mykviz.ru/quizzes/index.html');
+    for (const route of [
+      { pathParameters: { 'path+': '/sitemap.xml' } },
+      { params: { path: { path: 'sitemap.xml' } } },
+      { rawPath: '/quizzes/sitemap.xml?from=feed' },
+    ]) {
+      const result = await handler({ httpMethod: 'GET', path: '/quizzes/{path+}', ...route });
+      expect(result.statusCode).toBe(200);
+      expect(result.body).toContain('<sitemapindex');
+    }
   });
   it('renders metadata and play link without exposing executable HTML or answer data', async () => {
     db.mockResolvedValue([{ id, name: 'Тест " & <b>тема</b>', description: '<img src=x onerror=alert(1)>Описание & текст', keywords: ['<script>alert(1)</script>', 'История'] }]);
@@ -38,7 +47,7 @@ describe('public quiz search pages', () => {
     expect(res.statusCode).toBe(404);
     expect(res.headers['X-Robots-Tag']).toBe('noindex');
     expect(res.body).not.toContain('Public');
-    expect(PUBLIC_ONLY).toContain("q.visibility = 'public'");
+    expect(PUBLIC_ONLY).toContain("visibility = 'public'");
     expect(PUBLIC_ONLY).toContain('q.deleted_at IS NULL');
     expect(PUBLIC_ONLY).toContain("published_quiz_data IS NOT NULL");
   });
@@ -50,6 +59,7 @@ describe('public quiz search pages', () => {
     const shard = await get('/quizzes/sitemap-2.xml');
     const doc = new JSDOM(shard.body, { contentType: 'text/xml' }).window.document;
     expect(doc.querySelector('loc')?.textContent).toBe(`https://mykviz.ru/quizzes/${id}.html`);
+    expect(db.mock.calls[2][0]).toContain('q.published_at AS updated_at');
     expect(db.mock.calls[2][1]).toEqual([1000, 1000]);
     db.mockResolvedValueOnce([{ count: '25' }]).mockResolvedValueOnce([{ id, name: 'Last quiz' }]);
     const page = await get('/quizzes/page-2.html');
@@ -67,19 +77,35 @@ describe('public quiz search pages', () => {
     expect(db).toHaveBeenCalledTimes(1);
   });
   it('returns retryable errors instead of empty or stale index data on DB failure', async () => {
-    db.mockRejectedValue(new Error('database unavailable'));
+    const log = vi.spyOn(console,'error').mockImplementation(() => {});
+    db.mockRejectedValue(Object.assign(new Error('database unavailable'), {code:'42703'}));
     for (const path of ['/quizzes/sitemap.xml', '/quizzes/index.html', `/quizzes/${id}.html`]) {
       const res = await get(path);
       expect(res.statusCode).toBe(503);
       expect(res.headers['Cache-Control']).toBe('no-store');
       expect(res.headers['Retry-After']).toBe('300');
     }
+    expect(log).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(log.mock.calls[2][0])).toMatchObject({stage:'card',code:'42703'});
+    expect(JSON.stringify(log.mock.calls)).not.toContain('database unavailable');
+    for (const requestId of ['gateway-42', 'invalid request ID']) {
+      const res = await handler({httpMethod:'HEAD', path:'/quizzes/index.html',requestContext:{requestId}});
+      expect(res.statusCode).toBe(503);
+      expect(res.body).toBe('');
+      expect(res.headers['X-Robots-Tag']).toBe('noindex');
+      const trace = JSON.parse(log.mock.calls.at(-1)![0]);
+      expect(trace.requestId).toBe(res.headers['X-Potok-Request-Id']);
+      if (requestId === 'gateway-42') expect(trace.requestId).toBe(requestId);
+      else expect(trace.requestId).toMatch(/^[a-f0-9-]{36}$/);
+    }
+    log.mockRestore();
   });
   it('supports HEAD and disallows writes', async () => {
     db.mockResolvedValue([{ id }]);
     const res = await handler({ httpMethod: 'HEAD', path: `/quizzes/${id}.html` });
     expect(res.statusCode).toBe(200);
     expect(res.body).toBe('');
+    expect(res.headers['X-Potok-Page']).toBe('quiz');
     db.mockClear();
     expect((await handler({ httpMethod: 'POST', path: '/quizzes/index.html' })).statusCode).toBe(405);
     expect(db).not.toHaveBeenCalled();

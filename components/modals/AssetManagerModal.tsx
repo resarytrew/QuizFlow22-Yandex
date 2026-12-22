@@ -144,26 +144,31 @@ const AssetManagerModal: React.FC = () => {
         return result;
     }, [userQuizzes]);
 
-    useEffect(() => {
-        if (isAssetManagerOpen && session) {
-            fetchAssets();
-            setSearchQuery('');
-            setCurrentPath('');
-        }
-    }, [isAssetManagerOpen, session]);
-
-    const fetchAssets = async (path: string = '') => {
+    const assetRequest = useRef(0);
+    const fetchAssets = React.useCallback(async (path = '') => {
         if (!session) return;
+        const current = ++assetRequest.current;
         setIsLoading(true);
         try {
             const { assets: assetList } = await api.listAssets(path);
-            setAssets(assetList);
+            if (assetRequest.current === current) setAssets(assetList);
         } catch (error) {
+            if (assetRequest.current !== current) return;
             console.error('Error fetching assets:', error);
             toast.error('Ошибка загрузки списка файлов');
+        } finally {
+            if (assetRequest.current === current) setIsLoading(false);
         }
-        setIsLoading(false);
-    };
+    }, [session]);
+
+    useEffect(() => {
+        if (!isAssetManagerOpen || !session) return;
+        setAssets([]);
+        setSearchQuery('');
+        setCurrentPath('');
+        void fetchAssets();
+        return () => { assetRequest.current += 1; };
+    }, [isAssetManagerOpen, session, fetchAssets]);
 
     const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];

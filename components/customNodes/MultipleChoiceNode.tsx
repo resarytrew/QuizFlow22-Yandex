@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from 'react';
-import { Handle, Position, type NodeProps } from 'reactflow';
+import React, { useState, useEffect } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from 'reactflow';
+import { useChoiceOutputs } from '../QuizEditor/hooks/useChoiceOutputs';
 import BaseNode from './BaseNode.tsx';
 import { Answer, MultipleChoiceNodeData } from '../../types.ts';
 
@@ -24,24 +25,12 @@ const MultipleChoiceNode: React.FC<NodeProps<MultipleChoiceNodeData>> = (props) 
     const correctCount = correctOptions.length;
     const totalAnswers = answers.length;
 
-    // Генерируем выходы: от максимума к нулю
-    const outputs = useMemo(() => {
-        if (correctCount === 0) {
-            return [{ id: 'next', count: 0, label: '→', fullLabel: 'Далее', color: '#6b7280' }];
-        }
-
-        const result = [];
-        for (let i = correctCount; i >= 0; i--) {
-            result.push({
-                id: `correct-${i}`,
-                count: i,
-                label: i.toString(),
-                fullLabel: i === correctCount ? 'Всё верно' : i === 0 ? 'Неверно' : `${i} из ${correctCount}`,
-                color: getColorForCount(i, correctCount)
-            });
-        }
-        return result;
-    }, [correctCount]);
+    const outputs = useChoiceOutputs(props.id, data);
+    const updateNodeInternals = useUpdateNodeInternals();
+    const ports = JSON.stringify(outputs.map(output => output.id));
+    useEffect(() => {
+        updateNodeInternals(props.id);
+    }, [props.id, updateNodeInternals, ports]);
 
     return (
         <>
@@ -171,18 +160,12 @@ const MultipleChoiceNode: React.FC<NodeProps<MultipleChoiceNodeData>> = (props) 
                                             {output.label}
                                         </div>
                                         
-                                        {/* Подсказка для крайних значений */}
-                                        {outputs.length > 1 && (index === 0 || index === outputs.length - 1) && (
-                                            <div className="text-[7px] text-gray-400 leading-none">
-                                                {index === 0 ? 'всё' : 'нет'}
-                                            </div>
-                                        )}
-
                                         {/* Handle для подключения */}
                                         <Handle 
                                             type="source" 
                                             position={Position.Bottom} 
                                             id={output.id}
+                                            title={output.fullLabel}
                                             style={{
                                                 backgroundColor: output.color,
                                                 width: '9px',
@@ -222,18 +205,5 @@ const MultipleChoiceNode: React.FC<NodeProps<MultipleChoiceNodeData>> = (props) 
         </>
     );
 };
-
-// Функция для получения цвета по количеству правильных ответов
-function getColorForCount(count: number, max: number): string {
-    if (max === 0) return '#6b7280';        // gray
-    if (count === max) return '#22c55e';    // green-500
-    if (count === 0) return '#ef4444';       // red-500
-    
-    const ratio = count / max;
-    if (ratio >= 0.75) return '#84cc16';     // lime-500
-    if (ratio >= 0.5) return '#eab308';      // yellow-500
-    if (ratio >= 0.25) return '#f97316';     // orange-500
-    return '#ef4444';                         // red-500
-}
 
 export default React.memo(MultipleChoiceNode);

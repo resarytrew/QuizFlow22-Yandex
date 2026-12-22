@@ -6,7 +6,7 @@ import {
 } from "../../types";
 
 export const MOUNTAINS = "/assets/landing/mountains.webp";
-export const COAST = "/assets/landing/coast.webp";
+const COAST = "/assets/landing/coast.webp";
 
 export const storyNodes: Node[] = [
   {

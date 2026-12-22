@@ -1612,7 +1612,7 @@ const defaultTemplate = `
                     <div class="top-progress-track" aria-hidden="true">
                         <div id="top-progress-fill" class="top-progress-fill"></div>
                     </div>
-                    <span><span id="progress-text">0</span>%</span>
+                    <span><span id="progress-text">0</span><span id="progress-unit">%</span></span>
                 </div>
             </div>
         </header>
@@ -1672,7 +1672,7 @@ const defaultTemplate = `
         <img id="modal-img-src" alt="" />
     </div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"></script>
     <script>%%QUIZ_SCRIPT%%</script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 const DEFAULT_PRIMARY_SITE_ORIGIN = 'https://mykviz.ru';
 const DEFAULT_ADDITIONAL_SITE_ORIGINS = 'https://mykviz.online';
 
-export interface SiteOriginConfig {
+interface SiteOriginConfig {
   primaryOrigin: string;
   additionalOrigins: readonly string[];
 }
@@ -63,29 +63,14 @@ export function resolveSiteOrigin(
   return config.primaryOrigin;
 }
 
-export const siteOriginConfig = createSiteOriginConfig(
+const siteOriginConfig = createSiteOriginConfig(
   import.meta.env.VITE_PRIMARY_SITE_URL,
-  import.meta.env.VITE_ADDITIONAL_SITE_ORIGINS ??
-    DEFAULT_ADDITIONAL_SITE_ORIGINS,
+  import.meta.env.VITE_ADDITIONAL_SITE_ORIGINS ?? DEFAULT_ADDITIONAL_SITE_ORIGINS,
 );
 
-export function getAuthRedirectOrigin(): string {
-  return resolveSiteOrigin(
-    window.location.origin,
-    siteOriginConfig,
-    Boolean(import.meta.env.DEV),
-  );
-}
-
-export function getAuthCallbackRedirectUrl(): string {
-  return `${getAuthRedirectOrigin()}/#/auth/confirm`;
-}
-
-export function getPasswordResetRedirectUrl(): string {
-  const origin = resolveSiteOrigin(
-    window.location.origin,
-    siteOriginConfig,
-    false,
-  );
-  return `${origin}/#/auth/reset-password`;
+// Custom deployments can opt into a canonical sharing domain. In local builds
+// the API, player and public card must stay on the same test origin.
+export function publicShareOrigin(): string {
+  if (!import.meta.env.VITE_PRIMARY_SITE_URL) return window.location.origin;
+  return resolveSiteOrigin(window.location.origin, siteOriginConfig, true);
 }

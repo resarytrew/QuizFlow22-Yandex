@@ -11,7 +11,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:16
@@ -41,17 +41,48 @@ jobs:
             yc-functions/package-lock.json
       - run: npm ci
       - run: npm run install:functions
+      - name: Create isolated databases for integration suites
+        env:
+          PGPASSWORD: ${{ env.PG_PASSWORD }}
+        run: |
+          for db in quizflow_ai_quota_test quizflow_results_test quizflow_seo_test; do
+            createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" "$db"
+          done
       - run: npm run lint
-      - run: npm test
-      - run: npm run lint:functions
-      - run: npm run test:functions
+      - run: npm run test:coverage
+      - run: npm --prefix yc-functions run test:coverage
+      - run: npm --prefix yc-functions run build
       - run: npm --prefix yc-functions run test:integration
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:landing:e2e
-      - run: npm run test:admin:e2e
-      - run: npm run build
+      - run: npm --prefix yc-functions run test:ai-quota:integration
+        env:
+          PG_DATABASE: quizflow_ai_quota_test
+      - run: npm --prefix yc-functions run test:results:integration
+        env:
+          PG_DATABASE: quizflow_results_test
+      - run: npm run test:seo:integration
+        env:
+          PG_DATABASE: quizflow_seo_test
+      - run: npm run check:assets
+      - name: Build frontend and verify static SEO and delivery
+        run: npm run build
         env:
           VITE_API_URL: ${{ secrets.api_url || inputs.api_url }}
+      - run: npm run test:deployment
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run test:cache
+      - run: npm run test:landing:e2e
+      - run: npm run test:editor:e2e
+      - name: Verify development middleware and script policy on all templates
+        run: npm run test:player:e2e -- --project=390 --grep "spa " --workers=1
+        env:
+          PLAYER_DEV_SERVER: '1'
+          VITE_API_URL: /api
+      - name: Verify player and exported HTML in all three engines
+        run: |
+          for browser in chromium firefox webkit; do
+            PLAYER_BROWSER="$browser" npm run test:player:e2e
+          done
+      - run: npm run test:admin:e2e
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-${{ github.sha }}

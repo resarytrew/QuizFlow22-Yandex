@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiRequest } from "../../services/apiClient";
 import { AttentionSchema } from "../../yc-functions/_shared/admin-workspace-contracts";
 import AdminUserWorkspace from "./AdminUserWorkspace";

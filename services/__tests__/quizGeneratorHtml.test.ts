@@ -17,9 +17,9 @@
 //      dropped into inline <script>. The fix inlines a mirror of the
 //      function as source code at the top of the IIFE.
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { generateQuizHtmlProgrammatically } from '../quizGenerator';
+import { generateQuizHtml, generateQuizHtmlProgrammatically } from '../quizGenerator';
 import { quizEngineScript } from '../quizEngine';
 
 const TEMPLATE_IDS = [
@@ -49,6 +49,16 @@ function makeNodes() {
 }
 
 describe('Quiz HTML required globals (C-QUIZ-DATA bug)', () => {
+  it.each(['default', 'army'] as const)('keeps author notes out of the %s player and export without modifying the draft', (templateId) => {
+    const data = Object.freeze({ label:'Visible label', editorNote:'Internal draft annotation' });
+    const nodes = [Object.freeze({ ...makeNodes()[0], data })];
+    for (const preview of [true, false]) {
+      const html = generateQuizHtml({ templateId, nodes, edges:[] }, { preview });
+      expect(html).toContain(data.label);
+      expect(html.includes(data.editorNote)).toBe(false);
+    }
+    expect(nodes[0].data.editorNote).toBe('Internal draft annotation');
+  });
   it('engine script is a self-contained IIFE without ESM imports', () => {
     const engineStr = String(quizEngineScript);
     expect(engineStr).not.toMatch(/^\s*import\s/m);
@@ -109,7 +119,7 @@ describe('Quiz HTML required globals (C-QUIZ-DATA bug)', () => {
     const dom = new JSDOM(stripped, {
       runScripts: 'dangerously',
       url: 'http://localhost/',
-      resources: 'usable',
+      // No external resources in this unit test.
       pretendToBeVisual: true,
       beforeParse(window: any) {
         window.addEventListener('error', (e: any) => {
@@ -151,6 +161,10 @@ describe('Quiz HTML required globals (C-QUIZ-DATA bug)', () => {
 });
 
 describe('screenQuiz template', () => {
+  // JSDOM delegates timers to the host. Keep simulated playback independent
+  // of other test workers and machine load. The E2E suite uses a real clock.
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
   it('uses node title in the top badge before the default node label', () => {
     const nodes = [
       {
@@ -406,7 +420,7 @@ describe('screenQuiz template', () => {
       },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 1250));
+    await vi.advanceTimersByTimeAsync(1250);
 
     expect(playedAudio.map((item) => item.src)).toContain('https://cdn.example.com/audio/bg.mp3');
     expect(playedAudio.map((item) => item.src)).toContain('https://cdn.example.com/audio/intro.mp3');
@@ -482,13 +496,13 @@ describe('screenQuiz template', () => {
       },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await vi.advanceTimersByTimeAsync(40);
     expect(dom.window.document.querySelector('.sq-recording-gate')).not.toBeNull();
     expect(dom.window.document.querySelector('.sq-content')).toBeNull();
     expect(playedUrls).toEqual([]);
 
     (dom.window.document.querySelector('.sq-recording-start') as HTMLButtonElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await vi.advanceTimersByTimeAsync(40);
 
     expect(dom.window.document.querySelector('.sq-content')).not.toBeNull();
     expect(playedUrls).toContain('https://cdn.example.com/audio/bg.mp3');
@@ -707,7 +721,7 @@ describe('screenQuiz template', () => {
     expect(options[0]?.classList.contains('wrong')).toBe(false);
     expect(options[1]?.classList.contains('correct')).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 5200));
+    await vi.advanceTimersByTimeAsync(5200);
 
     expect(options[0]?.classList.contains('wrong')).toBe(true);
     expect(options[1]?.classList.contains('correct')).toBe(true);
@@ -764,18 +778,18 @@ describe('screenQuiz template', () => {
     expect(scene.getAttribute('data-playback-phase')).toBe('intro');
     expect(options[1]?.classList.contains('correct')).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await vi.advanceTimersByTimeAsync(80);
 
     expect(questionCard?.classList.contains('is-intro-visible')).toBe(true);
     expect(mediaCard?.classList.contains('is-intro-visible')).toBe(true);
     expect(options[0]?.classList.contains('is-intro-visible')).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 5200));
+    await vi.advanceTimersByTimeAsync(5200);
 
     expect(scene.getAttribute('data-playback-phase')).toBe('countdown');
     expect(options[1]?.classList.contains('correct')).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 2200));
+    await vi.advanceTimersByTimeAsync(2200);
 
     expect(scene.getAttribute('data-playback-phase')).toBe('reveal');
     expect(options[0]?.classList.contains('wrong')).toBe(true);
@@ -827,13 +841,13 @@ describe('screenQuiz template', () => {
     const scene = dom.window.document.querySelector('#sq-scene') as HTMLElement;
     const options = dom.window.document.querySelectorAll('.sq-option');
 
-    await new Promise((resolve) => setTimeout(resolve, 220));
+    await vi.advanceTimersByTimeAsync(220);
     expect(scene.getAttribute('data-playback-phase')).not.toBe('countdown');
 
-    await new Promise((resolve) => setTimeout(resolve, 520));
+    await vi.advanceTimersByTimeAsync(520);
     expect(scene.getAttribute('data-playback-phase')).toBe('countdown');
 
-    await new Promise((resolve) => setTimeout(resolve, 5150));
+    await vi.advanceTimersByTimeAsync(5150);
     expect(scene.getAttribute('data-playback-phase')).toBe('reveal');
     expect(options[0]?.classList.contains('wrong')).toBe(true);
     expect(options[1]?.classList.contains('correct')).toBe(true);
@@ -907,7 +921,7 @@ describe('screenQuiz template', () => {
 
     expect(dom.window.document.querySelector('.sq-title')?.textContent).toBe('Первый видимый экран');
 
-    await new Promise((resolve) => setTimeout(resolve, 7000));
+    await vi.advanceTimersByTimeAsync(7000);
 
     expect(dom.window.document.querySelector('.sq-title')?.textContent).toBe('Следующий видимый экран');
     dom.window.close();
@@ -956,7 +970,7 @@ describe('screenQuiz template', () => {
     expect(cards[0]?.classList.contains('correct')).toBe(false);
     expect(cards[2]?.classList.contains('correct')).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 5800));
+    await vi.advanceTimersByTimeAsync(5800);
 
     expect(cards[0]?.classList.contains('correct')).toBe(true);
     expect(cards[0]?.getAttribute('style')).toContain('--sq-reveal-order: 0');

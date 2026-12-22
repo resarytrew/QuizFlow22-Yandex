@@ -26,13 +26,26 @@ for (const url of urls) {
   const path = parsed.pathname;
   const html = await read(path === '/' && !origin ? '/index.html' : path, 'text/html');
   const doc = new JSDOM(html).window.document;
+  assert.equal(doc.documentElement.lang, 'ru');
+  assert.equal(doc.querySelector('meta[property="og:image"]')?.content,'https://mykviz.ru/og-image.png');
+  assert.equal(doc.querySelector('meta[property="og:url"]')?.content,url);
   assert.equal(doc.querySelectorAll('link[rel="canonical"]').length, 1);
   assert.equal(doc.querySelector('link[rel="canonical"]').href, url);
   assert.equal(doc.querySelectorAll('h1').length, 1, `${path}: one visible main heading`);
   assert.ok(doc.querySelector('main')?.textContent.length > 500, `${path}: content without JS`);
   assert.ok(!doc.querySelector('meta[name="robots"]')?.content.includes('noindex'));
   for (const link of doc.querySelectorAll('a[href$=".html"]')) {
-    assert.ok(urls.includes(new URL(link.getAttribute('href'), url).href));
+    const target = new URL(link.getAttribute('href'), url);
+    assert.ok(urls.includes(target.href) || target.href === 'https://mykviz.ru/quizzes/index.html', target.href);
   }
 }
+const player = new JSDOM(await read('/play.html','text/html')).window.document;
+assert.match(player.querySelector('meta[name="robots"]')?.content ?? '', /noindex/);
+const png = origin ? await fetch(origin + '/og-image.png', { redirect:'error' }).then(async response => {
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
+  return Buffer.from(await response.arrayBuffer());
+}) : await readFile(new URL('../dist/og-image.png',import.meta.url));
+assert.equal(png.toString('ascii',1,4),'PNG');
+assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1200,630]);
 console.log(`SEO checks passed: robots, sitemap and ${urls.length} HTML pages${origin ? ` on ${origin}` : ''}.`);

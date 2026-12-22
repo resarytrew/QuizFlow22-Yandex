@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { qrImageSource } from './AdminMfaPage';
+import { qrImageSource } from './qrImageSource';
 
 describe('qrImageSource', () => {
   it('keeps a QR data URL unchanged', () => {

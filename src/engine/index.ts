@@ -51,7 +51,7 @@ function init(): void {
   if (quizData.currentQuizName) {
     document.title = quizData.currentQuizName;
     const title = document.getElementById("header-title");
-    if (title && true) {
+    if (title) {
       title.textContent = quizData.currentQuizName;
     }
   }
@@ -75,9 +75,8 @@ function init(): void {
   const stopGlobalTimer = setupGlobalTimer(quizData.globalTimer, processNode, (id) => Boolean(nodeById[id]));
   processNode(startId);
 
-  window.addEventListener('pagehide', stopGlobalTimer, { once: true });
-
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted) return;
     stopGlobalTimer();
     sendAbandonmentBeacon();
   });

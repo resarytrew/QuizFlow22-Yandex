@@ -1,7 +1,8 @@
 /* Tailwind для автономных квизов. Компилируется Vite (?inline) и инлайнится
    в <head> генерируемого HTML вместо cdn.tailwindcss.com (SEC-05/09).
    Набор утилит формируется из content-сканирования в tailwind.config.js
-   (включает services/** — шаблоны и движок квизов). */
+   (включает services/templates и src/engine — шаблоны и движок квизов). */
+@config "../tailwind.quiz.config.js";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

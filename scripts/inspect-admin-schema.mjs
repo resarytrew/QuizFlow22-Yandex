@@ -1,69 +1,20 @@
+import { postgresSsl } from "../yc-functions/_shared/postgres-ssl.cjs";
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
+import cloudConfig from "../yc-functions/deploy/cloud-config.cjs";
 const require = createRequire(
   new URL("../yc-functions/package.json", import.meta.url),
 );
 const { Client } = require("pg");
-const env = { ...process.env };
-if (process.argv.includes("--from-yandex")) {
-  const yc = process.env.YC_CLI || "yc";
-  const run = (args) =>
-    JSON.parse(execFileSync(yc, args, { encoding: "utf8", windowsHide: true }));
-  const versions = run([
-    "serverless",
-    "function",
-    "version",
-    "list",
-    "--function-name",
-    "potok-api-quizzes",
-    "--limit",
-    "1",
-    "--format",
-    "json",
-  ]);
-  const version = versions[0];
-  console.log(
-    JSON.stringify({
-      function_version: version.id,
-      runtime: version.runtime,
-      created_at: version.created_at,
-    }),
-  );
-  const secrets = new Map();
-  for (const binding of version.secrets || []) {
-    if (!binding.environment_variable.startsWith("PG_")) continue;
-    const cacheKey = binding.id + ":" + binding.version_id;
-    if (!secrets.has(cacheKey))
-      secrets.set(
-        cacheKey,
-        run([
-          "lockbox",
-          "payload",
-          "get",
-          "--id",
-          binding.id,
-          "--version-id",
-          binding.version_id,
-          "--format",
-          "json",
-        ]),
-      );
-    const entry = secrets
-      .get(cacheKey)
-      .entries.find((item) => item.key === binding.key);
-    if (entry?.text_value) env[binding.environment_variable] = entry.text_value;
-  }
-}
+const active = process.argv.includes("--from-yandex") ? cloudConfig.activeEnvironment() : null;
+const env = active?.env ?? process.env;
+if (active) console.log(JSON.stringify({ function_version: active.version }));
 const client = new Client({
   host: env.PG_HOST,
   port: Number(env.PG_PORT || 6432),
   database: env.PG_DATABASE,
   user: env.PG_USER,
   password: env.PG_PASSWORD,
-  ssl:
-    env.PG_DISABLE_SSL === "true"
-      ? false
-      : { rejectUnauthorized: Boolean(env.PG_CA_CERT), ca: env.PG_CA_CERT },
+  ssl: postgresSsl(env),
   connectionTimeoutMillis: 7000,
 });
 try {
