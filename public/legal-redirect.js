@@ -7,7 +7,7 @@
   };
   var path = window.location.pathname.replace(/\/+$/, '');
 
-  if (!legalPaths[path]) return;
+  if (!legalPaths[path] || window.location.origin === legalOrigin) return;
 
   window.location.replace(
     legalOrigin + path + window.location.search + window.location.hash
