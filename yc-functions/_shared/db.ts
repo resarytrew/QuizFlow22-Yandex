@@ -1,3 +1,4 @@
+import { postgresSsl } from './postgres-ssl.cjs';
 import { Pool, type PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -5,21 +6,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 const transaction = new AsyncLocalStorage<PoolClient>();
 
 let pool: Pool | null = null;
-
-function getSslConfig() {
-  if (process.env.PG_DISABLE_SSL === 'true') {
-    return undefined;
-  }
-
-  if (process.env.PG_CA_CERT) {
-    return {
-      rejectUnauthorized: true,
-      ca: process.env.PG_CA_CERT,
-    };
-  }
-
-  return { rejectUnauthorized: false };
-}
 
 export function getPool(): Pool {
   if (!pool) {
@@ -29,7 +15,7 @@ export function getPool(): Pool {
       database: process.env.PG_DATABASE || 'potok',
       user: process.env.PG_USER,
       password: process.env.PG_PASSWORD,
-      ssl: getSslConfig(),
+      ssl: postgresSsl(process.env),
       max: 5,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
@@ -40,6 +26,12 @@ export function getPool(): Pool {
     });
   }
   return pool;
+}
+
+export async function closePool(): Promise<void> {
+  const current = pool;
+  pool = null;
+  await current?.end();
 }
 
 export async function query<T = any>(sql: string, params?: any[]): Promise<T[]> {
@@ -73,30 +65,5 @@ export async function withTransaction<T>(
     throw error;
   } finally {
     client.release();
-  }
-}
-
-export async function queryAsUser<T = any>(
-  userId: string,
-  sql: string,
-  params?: any[],
-): Promise<T[]> {
-  const pool = getPool();
-  const client = await pool.connect();
-  try {
-    await client.query("SET LOCAL app.current_user_id = $1", [userId]);
-    const result = await client.query(sql, params);
-    return result.rows;
-  } finally {
-    client.release();
-  }
-}
-
-export async function healthCheck(): Promise<boolean> {
-  try {
-    await query('SELECT 1');
-    return true;
-  } catch {
-    return false;
   }
 }
