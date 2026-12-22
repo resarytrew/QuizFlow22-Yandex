@@ -63,13 +63,13 @@ export function pauseBgMusic(): void {
   if (bgWasPlayingBeforeVideo) bgAudio.pause();
 }
 
-export function resumeBgMusic(): void {
+function resumeBgMusic(): void {
   if (!bgAudio || !bgWasPlayingBeforeVideo) return;
   bgWasPlayingBeforeVideo = false;
   safePlayAudio(bgAudio);
 }
 
-export function stopNodeAudio(): void {
+function stopNodeAudio(): void {
   if (nodeAudio) { nodeAudio.pause(); nodeAudio = null; }
   systemSounds.forEach(a => a?.pause());
   systemSounds = [];
@@ -116,6 +116,8 @@ export function resetVideoLock(): void {
   videoLock.manualUnlockTimer = null;
   videoLock.isLocked = false;
   videoLock.iframeWindow = null;
+  videoLock.controlsElement = null;
+  videoLock.overlayElement = null;
   videoLock.iframeOrigin = null;
 }
 
@@ -138,7 +140,7 @@ export function unlockVideoControls(): void {
   cleanupRutubeListener();
 }
 
-export function cleanupRutubeListener(): void {
+function cleanupRutubeListener(): void {
   if (rutubeOnMessage) {
     window.removeEventListener('message', rutubeOnMessage);
     rutubeOnMessage = null;
@@ -153,7 +155,7 @@ export function setupRutubeListener(): void {
       // Пустой origin — отклоняем (data: URI, sandboxed iframe)
       if (!ev.origin) return;
 
-      if (videoLock.iframeWindow && ev.source !== videoLock.iframeWindow) return;
+      if (!videoLock.iframeWindow || ev.source !== videoLock.iframeWindow) return;
 
       const allowed = ['https://rutube.ru', 'https://www.rutube.ru'];
       if (videoLock.iframeOrigin) allowed.push(videoLock.iframeOrigin);

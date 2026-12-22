@@ -4,10 +4,11 @@ import {
   sendAbandonmentBeacon,
   setQuizConfig,
 } from "../persistence";
-import { resetState, updateScore, setVariable, markResultSaved } from "../state";
+import { getState, pushPath, resetState, updateScore, setVariable, markResultSaved } from "../state";
 
 describe("persistence", () => {
   beforeEach(() => {
+    document.body.innerHTML = "";
     resetState();
     vi.restoreAllMocks();
     setQuizConfig({});
@@ -26,6 +27,23 @@ describe("persistence", () => {
       setQuizConfig({ quizId: "q1" });
       saveResults("Finish");
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("marks only a server-confirmed result as saved and suppresses abandonment", async () => {
+      const beacon = vi.spyOn(navigator, "sendBeacon").mockReturnValue(true);
+      const post = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        const { session_id } = JSON.parse(String(init?.body));
+        return Response.json({id:"result",session_id});
+      });
+      setQuizConfig({ quizId:"q1",apiBaseUrl:"/api" });
+      saveResults("Finish");
+      expect(getState().isResultSaved).toBe(false);
+      sendAbandonmentBeacon();
+      await vi.waitFor(() => expect(getState().isResultSaved).toBe(true));
+      saveResults("Finish");
+      sendAbandonmentBeacon();
+      expect(post).toHaveBeenCalledOnce();
+      expect(beacon).not.toHaveBeenCalled();
     });
 
     it("does not save twice", () => {
@@ -61,10 +79,12 @@ describe("persistence", () => {
       expect(body.time_spent_seconds).toEqual(expect.any(Number));
     });
 
-    it("handles fetch error gracefully", () => {
+    it("offers a retry after a network error", async () => {
       vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network"));
       setQuizConfig({ quizId: "q1", apiBaseUrl: "https://api.example.com/api" });
-      expect(() => saveResults("End")).not.toThrow();
+      saveResults("End");
+      await vi.waitFor(() => expect(document.querySelector("[role=status] button")?.textContent).toBe("Повторить"));
+      expect(getState().isResultSaved).toBe(false);
     });
   });
 
@@ -81,6 +101,20 @@ describe("persistence", () => {
       expect(body.session_id).toEqual(expect.stringMatching(/^anon_/));
       expect(body.results_data.abandoned).toBe(true);
       expect(body.time_spent_seconds).toEqual(expect.any(Number));
+    });
+
+    it("retains the exit step of a long route without mutating it", () => {
+      const beacon = vi.spyOn(navigator, "sendBeacon").mockReturnValue(true);
+      setQuizConfig({quizId:"q1", apiBaseUrl:"/api"});
+      for (let i = 0; i < 999; i++) pushPath("узел".repeat(32) + i);
+      pushPath("exit");
+      sendAbandonmentBeacon();
+      const body = beacon.mock.calls[0][1] as string;
+      expect(new Blob([body]).size).toBeLessThanOrEqual(60000);
+      const payload = JSON.parse(body);
+      expect(payload.path_data.at(-1).nodeId).toBe("exit");
+      expect(payload.path_data.length).toBeGreaterThan(1);
+      expect(getState().path).toHaveLength(1000);
     });
 
     it("does not send beacon when result already saved", () => {

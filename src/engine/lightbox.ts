@@ -27,7 +27,7 @@ function getLightbox(): { modal: HTMLElement; image: HTMLImageElement } | null {
   return { modal, image };
 }
 
-export function openImageLightbox(url: unknown, alt = ""): void {
+function openImageLightbox(url: unknown, alt = ""): void {
   const safeUrl = sanitizeAssetUrl(url);
   const lightbox = getLightbox();
   if (!safeUrl || !lightbox) return;
@@ -39,7 +39,7 @@ export function openImageLightbox(url: unknown, alt = ""): void {
   lightbox.modal.setAttribute("aria-hidden", "false");
 }
 
-export function closeImageLightbox(): void {
+function closeImageLightbox(): void {
   const lightbox = getLightbox();
   if (!lightbox) return;
 

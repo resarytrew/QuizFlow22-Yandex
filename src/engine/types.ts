@@ -90,6 +90,7 @@ export interface Answer {
 }
 
 export interface QuizEdge {
+  id?: string;
   source: string;
   target: string;
   sourceHandle?: string | null;
@@ -268,6 +269,7 @@ export interface QuizState {
 }
 
 export interface PathEntry {
+  edgeId?: string;
   nodeId: string;
   timestamp: string;
 }
@@ -282,10 +284,10 @@ export interface VideoLockState {
   iframeOrigin: string | null;
 }
 
-export type ScreenQuizLayout = 'auto' | 'media-right' | 'media-left' | 'media-top' | 'image-grid' | 'question-only' | 'hero-media';
-export type ScreenQuizTransitionEffect = 'swipe-reveal' | 'pixel-dissolve' | 'zoom-in-reveal' | 'glitch-cut';
-export type ScreenQuizIntroTiming = 'auto' | 'fast' | 'calm' | 'manual';
-export type ScreenQuizTimelineMode = 'auto' | 'timeline';
+type ScreenQuizLayout = 'auto' | 'media-right' | 'media-left' | 'media-top' | 'image-grid' | 'question-only' | 'hero-media';
+type ScreenQuizTransitionEffect = 'swipe-reveal' | 'pixel-dissolve' | 'zoom-in-reveal' | 'glitch-cut';
+type ScreenQuizIntroTiming = 'auto' | 'fast' | 'calm' | 'manual';
+type ScreenQuizTimelineMode = 'auto' | 'timeline';
 
 export interface ScreenQuizSettings {
   backgroundPreset?: 'none' | 'pop' | 'candy' | 'aqua' | 'yellow' | 'travel';

@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { updateHUD } from "../hud";
 import { resetState, updateScore } from "../state";
 
 describe("hud", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(() => {
     resetState();
     document.body.innerHTML = "";
@@ -16,13 +17,10 @@ describe("hud", () => {
     document.body.innerHTML = '<span id="hud-score">0</span>';
     updateScore("set", 42);
 
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
     updateHUD();
-
-    // animateValue uses requestAnimationFrame, so final value
-    // may not be set synchronously. Check that it was called.
-    // For synchronous check, we'd need to mock rAF.
-    const el = document.getElementById("hud-score")!;
-    expect(el).toBeDefined();
+    expect(raf).toHaveBeenCalledOnce();
+    expect(document.querySelector("#hud-score")?.classList.contains("hud-pulse")).toBe(true);
   });
 
   it("animates from current displayed value", async () => {
@@ -30,7 +28,7 @@ describe("hud", () => {
     updateScore("set", 50);
 
     // Mock requestAnimationFrame to execute synchronously
-    const rafSpy = vi
+    vi
       .spyOn(window, "requestAnimationFrame")
       .mockImplementation((cb) => {
         cb(performance.now() + 1000); // Jump to end
@@ -42,7 +40,6 @@ describe("hud", () => {
     const el = document.getElementById("hud-score")!;
     expect(parseInt(el.textContent!, 10)).toBe(50);
 
-    rafSpy.mockRestore();
   });
 
   it("does not animate when value unchanged", () => {
@@ -53,6 +50,5 @@ describe("hud", () => {
     updateHUD();
 
     expect(rafSpy).not.toHaveBeenCalled();
-    rafSpy.mockRestore();
   });
 });

@@ -4,7 +4,7 @@ import type { QuizData, QuizNode, QuizEdge } from "./types";
 
 export const nodeById: Record<string, QuizNode> = Object.create(null);
 export const edgesFrom: Record<string, QuizEdge[]> = Object.create(null);
-export const edgesFromHandle: Record<string, QuizEdge[]> = Object.create(null);
+export const edgesFromHandle: Record<string, Record<string, QuizEdge[]>> = Object.create(null);
 export const nodesByParent: Record<string, QuizNode[]> = Object.create(null);
 
 export function normalizeHandle(h: string | null | undefined): string {
@@ -25,7 +25,7 @@ export function buildIndexes(data: QuizData): void {
     if (!node?.id) continue;
     nodeById[node.id] = node;
 
-    const dataParentId = node.data.parentId;
+    const dataParentId = node.data?.parentId;
     const parentId =
       node.parentId ??
       (typeof dataParentId === "string" ? dataParentId : undefined) ??
@@ -49,8 +49,7 @@ export function buildIndexes(data: QuizData): void {
     if (!edgesFrom[src]) edgesFrom[src] = [];
     edgesFrom[src].push(edge);
 
-    const key = `${src}::${handle}`;
-    if (!edgesFromHandle[key]) edgesFromHandle[key] = [];
-    edgesFromHandle[key].push(edge);
+    const handles = edgesFromHandle[src] ??= Object.create(null);
+    (handles[handle] ??= []).push(edge);
   }
 }

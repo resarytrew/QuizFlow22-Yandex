@@ -1,3 +1,4 @@
+import { evaluateCondition } from "./branchRules.js";
 import type { NodeData, QuizNode } from "./types";
 import {
   addAchievement,
@@ -17,7 +18,7 @@ declare global {
   }
 }
 
-export type ResolveNext = (nodeId: string, handle: string | null) => string | null;
+type ResolveNext = (nodeId: string, handle: string | null) => string | null;
 
 interface ProgressionRequirement {
   type: "minVar" | "maxVar" | "minScore" | "maxScore";
@@ -40,34 +41,6 @@ interface ProgressionData extends NodeData {
   rules?: ProgressionRule[];
 }
 
-function evaluateCondition(data: NodeData): boolean {
-  const state = getState();
-  const actual = data.variable === "score"
-    ? state.score
-    : state.variables[data.variable ?? ""];
-  const expected = data.conditionValue ?? data.value;
-  const a = Number(actual);
-  const b = Number(expected);
-  const numeric = !Number.isNaN(a) && !Number.isNaN(b);
-
-  switch (data.operator) {
-    case "eq":
-    case "==": return numeric ? a === b : String(actual) === String(expected);
-    case "neq":
-    case "!=": return numeric ? a !== b : String(actual) !== String(expected);
-    case "gt":
-    case ">": return numeric && a > b;
-    case "lt":
-    case "<": return numeric && a < b;
-    case "gte":
-    case ">=": return numeric && a >= b;
-    case "lte":
-    case "<=": return numeric && a <= b;
-    case "contains": return String(actual).includes(String(expected));
-    default: return false;
-  }
-}
-
 function executeFormula(data: NodeData): void {
   const expression = typeof data.expression === "string" ? data.expression : data.formula;
   const variable = data.variableName ?? (typeof data.resultVariable === "string" ? data.resultVariable : undefined);
@@ -75,7 +48,7 @@ function executeFormula(data: NodeData): void {
 
   try {
     const state = getState();
-    const scope = { score: state.score, ...state.variables };
+    const scope = { ...state.variables, score: state.score };
     let result = window.math?.evaluate
       ? window.math.evaluate(expression, scope)
       : evaluateArithmetic(expression, scope);
@@ -118,7 +91,7 @@ function executeProgression(
     if (data.levelVar) setVariable(data.levelVar, matched.level);
     if (data.nameVar) setVariable(data.nameVar, matched.name ?? "");
   }
-  return (handle && resolveNext(node.id, handle)) || resolveNext(node.id, null);
+  return resolveNext(node.id, handle);
 }
 
 export function executeLogic(node: QuizNode, resolveNext: ResolveNext): string | null {
@@ -135,7 +108,7 @@ export function executeLogic(node: QuizNode, resolveNext: ResolveNext): string |
       }
       return resolveNext(node.id, null);
     case "conditionNode":
-      return resolveNext(node.id, evaluateCondition(data) ? "true" : "false");
+      return resolveNext(node.id, evaluateCondition(data, getState()) ? "true" : "false");
     case "goToNode":
       return data.targetNodeId ?? resolveNext(node.id, null);
     case "formulaNode":
