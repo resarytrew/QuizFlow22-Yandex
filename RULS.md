@@ -1,16 +1,13 @@
-RULES.md — Инструкции для ИИ-агента платформы Поток
-Markdown
-
-# RULES.md — Поток AI Agent Instructions
+# RULS.md — Поток AI Agent Instructions
 
 > Этот файл — единственный источник истины для поведения ИИ-агента,
 > работающего с кодовой базой Поток. Агент ОБЯЗАН прочитать этот файл
 > перед выполнением любой задачи. При конфликте с другими инструкциями —
-> RULES.md имеет приоритет.
+> RULS.md имеет приоритет.
 
-**Версия:** 3.0
-**Последнее обновление:** 2026-09-12
-**Платформа:** Поток (Поток) — визуальный конструктор ветвящихся квизов
+**Версия:** 3.2
+**Последнее обновление:** 2026-12-20
+**Платформа:** Поток — визуальный конструктор ветвящихся квизов
 **Стек:** React 19 · TypeScript 5 · Zustand 5 · React Flow 11 · Vite 6 · QuizFlow Auth · Yandex Managed PostgreSQL · Yandex Cloud Functions · Yandex API Gateway · Yandex Object Storage/CDN · Yandex Lockbox · Yandex Cloud Postbox · ЮKassa
 
 > Текущая auth-архитектура полностью работает в Yandex Cloud. Упоминания прежнего провайдера в журнале изменений и исторических разделах ниже описывают прошлое состояние и не являются действующими инструкциями.
@@ -50,81 +47,37 @@ Markdown
 
 ### 2.1 Структура директорий
 
-Поток/
-├── components/ # React-компоненты (UI)
-│ ├── QuizEditor/ # Визуальный редактор (React Flow)
-│ ├── customNodes/ # 21 тип кастомных нод
-│ ├── modals/ # Модальные окна
-│ ├── header/ # Логика и подкомпоненты верхней панели
-│ ├── billing/ # Биллинг-секция
-│ ├── landing/ # Лендинг
-│ ├── public/ # Публичные страницы (галерея, конкурсы)
-│ ├── contest/ # Конкурсные компоненты
-│ ├── auth/ # Аутентификация (AuthModal, EmailConfirmPage)
-│ └── ui/ # UI-примитивы (MagneticButton, GalleryCard)
-│
-├── store/ # Zustand сторы (8 штук + event bus)
-│ ├── useAuthStore.ts
-│ ├── useUIStore.ts
-│ ├── useCanvasStore.ts
-│ ├── useQuizDataStore.ts
-│ ├── useAIStore.ts
-│ ├── useAutosaveStore.ts
-│ ├── useEntitlementStore.ts
-│ ├── useAdminStore.ts
-│ ├── storeEvents.ts # Типизированный event bus
-│ └── index.ts # Реэкспорт
-│
-├── src/ # Внутренние ESM-модули (build, engine, router)
-│ ├── engine/ # ESM-копии движка для тестов и rollup-сборки
-│ ├── router/ # TanStack Router (маршруты, route tree, навигация)
-│ └── build/ # Rollup-конфиг и инжектор для standalone-сборки движка
-│
-├── services/ # Бизнес-логика и сервисы
-│ ├── quizEngine.ts # Движок квиза (inline IIFE для standalone HTML)
-│ ├── state.ts # Тестируемая копия state движка
-│ ├── sanitize.ts # Тестируемая копия sanitize движка
-│ ├── indexing.ts # Тестируемая копия indexing движка
-│ ├── navigation.ts # Тестируемая копия navigation движка
-│ ├── hud.ts # Тестируемая копия HUD движка
-│ ├── persistence.ts # Тестируемая копия persistence движка
-│ ├── media.ts # Тестируемая копия media движка
-│ ├── render.ts # Stub для тестовой изоляции
-│ ├── authClient.ts # Cookie-based QuizFlow Auth клиент
-│ ├── aiProxy.ts # Прокси для AI-провайдеров
-│ ├── billingService.ts # Биллинг API
-│ ├── openRouterClient.ts # OpenRouter fallback
-│ ├── parseQuizText.ts # Тестируемый parseText
-│ ├── loadQuizForPlayer.ts # Загрузка квиза по share-token
-│ ├── dompurify-bundle.ts # Inline DOMPurify для движка
-│ ├── quizGenerator/ # Генератор standalone HTML (10 файлов)
-│ └── templates/ # HTML-шаблоны квизов
-│
-├── utils/ # Чистые утилиты
-│ ├── parseText.ts # Markdown parser
-│ ├── safeCssUrl.ts # CSS URL sanitizer
-│ └── videoUtils.ts # RuTube/YouTube helpers
-│
-├── hooks/ # Кастомные React-хуки
-│ └── useCard3D.ts # 3D-tilt + spotlight
-│
-├── types.ts # Все TypeScript типы проекта
-│
-├── legacy/supabase-migration/ # Исторический архив, исключённый из runtime/build/deploy
-│
-├── yc-functions/ # Runtime backend в Yandex Cloud
-│ ├── api-router/ # Единая HTTP-функция/роутер для API Gateway
-│ ├── api-admin/ # Admin/domain handlers, подключаемые роутером
-│ ├── api-billing/ # YooKassa checkout/webhook/entitlements
-│ ├── api-quizzes/ # CRUD квизов и публичные квизы
-│ ├── api-storage/ # Assets через Yandex Object Storage
-│ ├── api-support/ # Пользовательская поддержка
-│ ├── db/ # Доступ к Yandex Managed PostgreSQL
-│ ├── shared/ # Общие утилиты auth, cors, response, env, validation
-│ └── deploy/ # Скрипты сборки и деплоя Cloud Functions
-│
-├── deploy/ # Деплой в Yandex Cloud
-└── .github/workflows/ # CI/CD
+```text
+components/             Интерфейс, редактор, панели, модальные окна и страницы
+store/                  Сторы Zustand и типизированная шина storeEvents.ts
+src/engine/             Общий движок, его модули и тесты
+src/router/             Маршруты TanStack Router, загрузчики и навигация
+services/               Клиенты API и прикладная логика
+├── quizEngine.ts       Импорт собранной IIFE строкой
+├── quizGenerator/      Генерация HTML и загрузка выбранного шаблона
+└── templates/          Реестр, шаблоны и общая логика для собственных сценариев
+utils/                  Утилиты, графы, ответы и аналитика
+hooks/                  React-хуки
+types.ts                Общие типы
+build/                  rollup.engine.config.js для автономного экспорта
+seo/                    Генерация статических страниц
+public/                 Статические ресурсы и документы
+e2e/                    Сценарии Playwright
+scripts/                Локальный сервер, проверки сборки и выпуска
+yc-functions/
+├── _shared/            БД, сессии, политики, проверки, CORS и ответы
+├── api-router/         HTTP-маршрутизатор для API Gateway
+├── api-*/              Авторизация, квизы, результаты, ИИ, админка, поддержка и оплата
+├── upload-asset/       Загрузка файлов в Object Storage
+├── public-quiz-seo/    Карточки, каталог и карты сайта
+├── cron-cleanup/       Плановая очистка
+├── migrations/         Последовательные SQL-миграции после yc_migration.sql
+├── integration/        Проверки с выделенными базами PostgreSQL
+└── deploy/             Серверные служебные программы
+deploy/                 Скрипты развёртывания и инструкции по откату
+.github/workflows/      Проверки и выпуск
+legacy/                 Исторический архив вне сборки, тестов и развёртывания
+```
 
 ### 2.2 Ключевые архитектурные принципы
 
@@ -133,7 +86,7 @@ Markdown
 ПРАВИЛО: Авторизация реализована в `yc-functions/api-auth` через opaque sessions в Yandex PostgreSQL; внешних auth runtime-зависимостей нет.
 ПРАВИЛО: Все runtime-данные приложения — квизы, профили, подписки, платежи, промокоды, поддержка, результаты, AI rate limits и assets metadata — обслуживаются через Yandex Cloud.
 ПРАВИЛО: Клиентский код ходит в backend только через `VITE_API_URL`, который указывает на Yandex API Gateway `/api`.
-ПРАВИЛО: Из-за квоты `serverless.functions.count = 10` backend разворачивается как одна универсальная HTTP-функция с внутренним роутером, а не как набор мелких Cloud Functions.
+HTTP API обслуживает одна функция с внутренним роутером. Каталог для поиска и плановая очистка используют отдельные функции.
 ПРАВИЛО: Новые API-действия добавлять в модульные handlers внутри `yc-functions/`, затем подключать их к `api-router`; не создавать отдельную Cloud Function без явного решения владельца.
 ПРАВИЛО: Секреты хранятся в Yandex Lockbox и попадают в функцию через deploy bindings; реальные значения нельзя печатать в логах, документации и git.
 ПРАВИЛО: Backend проверяет SHA-256 opaque session token из `HttpOnly` cookie по таблице `auth_sessions`; frontend-проверки не считаются авторизацией.
@@ -146,22 +99,29 @@ Markdown
 ПРАВИЛО: Селекторы → Примитив через useStore(s => s.field)
 ЗАПРЕТ: Новый объект → useStore(s => ({ a: s.a })) — вызовет ре-рендер
 
-#### Движок квиза: дублирование намеренное
+#### Черновики редактора
 
-quizEngine.ts — inline IIFE, встраивается в standalone HTML
-services/state.ts — тестируемая копия state
-services/sanitize.ts — тестируемая копия sanitize
-...и т.д.
+Храните текущий черновик и до четырёх контрольных точек отдельно для каждого пользователя и проекта. До первого ответа сервера проекты различаются по `draftKey`. Время следующей контрольной точки отсчитывайте от последней фиксированной версии. Изменения выделения и простой редактора не требуют записи.
 
-ПРАВИЛО: При изменении логики в одном файле — менять оба.
-Тесты покрывают тестируемые копии.
-quizEngine.ts — монолитная строка без ESM-импортов.
+При восстановлении оставляйте загруженную серверную ревизию, видимость и существующий конфликт. Для сравнения двух версий используйте ревизию и содержимое с учётом нормализации имени. Время используется для старых копий без ревизии. Если пользователь успел изменить документ во время запроса, обновите ревизию локальной копии после ответа сервера. При ошибке записи копии остановите замену документа и предложите скачать JSON.
+
+#### Движок квиза
+
+Рабочая реализация и тесты находятся в `src/engine/`. Для выгружаемого HTML
+Rollup собирает этот код в `.generated/quizEngine.iife.js`. Обёртка
+`services/quizEngine.ts` импортирует готовую строку. Для предпросмотра тот же
+исходный код собирает `vite-plugin-quiz-engine.ts`. Проверяйте оба режима
+через `npm run test:player:e2e`. Шаблоны с собственным скриптом используют
+`services/templates/runtime.ts` и не требуют второго запуска общего движка.
+Для предпросмотра `build/template-runners.ts` компилирует отдельные скрипты
+шаблонов. По правилам CSP основного приложения код и JSON передаются раздельно.
+Подробнее в [описании движка](QUIZ_ENGINE_ARCHITECTURE.md).
 
 #### Генератор HTML: правила безопасности
 
-ПРАВИЛО: Все .replace() для плейсхолдеров — через callback (() => value)
-String.replace(pattern, string) интерпретирует $1, $&, $$
-ПРАВИЛО: JSON в <script> — через serializeForHtmlScript()
+- Подставляйте значения плейсхолдеров через callback в `replace`. Иначе последовательности `$1`, `$&` и `$$` могут изменить текст.
+- Ищите плейсхолдеры в исходном доверенном шаблоне до вставки данных. Для JSON используйте `serializeForHtmlScript`, включая экранирование угловых скобок, амперсанда, U+2028 и U+2029.
+- Проверяйте границы тега `<script>`, включая `</script`, `<!--` и `-->`. Не интерпретируйте введённый пользователем текст как код.
 
 #### Header: границы ответственности
 
@@ -175,10 +135,7 @@ String.replace(pattern, string) интерпретирует $1, $&, $$
 
 `HeaderSaveControls`, `HeaderUserMenu`, `HeaderModals` — самостоятельные UI-блоки.
 Новую бизнес-логику не добавлять обратно в JSX `Header.tsx`.
-(экранирует <, >, &, U+2028, U+2029)
-ПРАВИЛО: Движок в <script> — через escapeInlineScript()
-(экранирует </script, <!--, -->)
-ПРАВИЛО: Плейсхолдеры проверяются ДО замены, не ПОСЛЕ
+
 
 ### 2.3 Типы нод (21 тип)
 
@@ -190,10 +147,13 @@ Additional: timerNode, groupNode, startNode
 
 ### 2.4 Шаблоны квизов
 
-default, science, army, math, history, newyear
-Каждый — CSS-переменные в services/templates/{id}.ts
+Источник списка и способа запуска — `services/templates/catalog.ts`.
 
----
+- Общий движок используют `default`, `ww2`, `economic` и `yandex`.
+- Собственные сценарии используют `army`, `science`, `math`, `history` и `newyear`. Разделяемый код находится в `services/templates/runtime.ts`.
+- `screenQuiz` показывает вопросы по таймеру в режиме презентации. Автоматический показ не создаёт результат участника.
+
+Для каждого шаблона подключайте ровно один способ запуска. Проверяйте SPA, `play.html` и экспорт.
 
 ## 3. ПРАВИЛА НАПИСАНИЯ КОДА
 
@@ -219,8 +179,11 @@ function deepMerge<T extends object>(target: T, source: Partial<T>): T
 
 // ❌ Неправильно: as any, type assertion без проверки
 const data = response as any;
-3.2 React компоненты
-TypeScript
+```
+
+### 3.2 React компоненты
+
+```tsx
 
 // ✅ Правильно: мемоизация тяжёлых вычислений
 const visibleNodes = useMemo(
@@ -244,8 +207,11 @@ const InfoNode: React.FC<NodeProps<InfoNodeData>> = React.memo((props) => { ... 
 <StoreErrorBoundary fallback={<ErrorFallback />}>
   <QuizEditor />
 </StoreErrorBoundary>
-3.3 Zustand сторы
-TypeScript
+```
+
+### 3.3 Zustand сторы
+
+```tsx
 
 // ✅ Правильно: initialState как отдельный объект, reset() восстанавливает его
 const initialState = { score: 0, name: '' };
@@ -260,9 +226,10 @@ deleteItem: async (id) => {
   const prev = get().items; // snapshot ДО мутации
   set(s => ({ items: s.items.filter(i => i.id !== id) }));
   try {
-    await supabase.from('items').delete().eq('id', id);
-  } catch {
-    set({ items: prev }); // откат к snapshot
+    await removeItemOnServer(id);
+  } catch (error) {
+    set({ items: prev }); // только если пользователь и версия не сменились
+    throw error;
   }
 },
 
@@ -285,7 +252,9 @@ storeEvents.emit('QUIZ_LOADED', { nodes, edges });
 import { useCanvasStore } from './useCanvasStore';
 useCanvasStore.setState({ nodes: [] }); // НЕ ДЕЛАТЬ
 
-3.3.1 Selection визуального редактора
+```
+
+#### 3.3.1 Selection визуального редактора
 
 `useCanvasStore.selection` — единственный источник истины для выделения:
 
@@ -305,8 +274,9 @@ type EditorSelection = {
 - Одинаковая синхронизация selection обязана сохранять ссылки и не уведомлять Zustand subscribers повторно.
 - Смена `currentGroup` публикует `GROUP_CHANGED`; canvas store очищает selection через event bus.
 
-3.4 Безопасность
-TypeScript
+### 3.4 Безопасность
+
+```tsx
 
 // ✅ Правильно: DOMPurify для любого innerHTML
 element.innerHTML = DOMPurify.sanitize(html, {
@@ -332,51 +302,32 @@ const json = serializeForHtmlScript(data);
 element.innerHTML = userInput;
 element.style.backgroundImage = `url(${userUrl})`; // CSS injection
 
-// ✅ Правильно: RLS defence-in-depth на клиенте
-await supabase.from('quizzes').delete()
-  .eq('id', id)
-  .eq('user_id', session.user.id); // ← дублируем проверку владельца
-3.5 Edge Functions (Deno)
-TypeScript
+```
 
-// ✅ Правильно: все функции используют shared утилиты
-import { corsHeaders, handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
-import { timingSafeEqual } from "../_shared/crypto.ts";
-import { clampInt, str, UUID_RE } from "../_shared/validators.ts";
+Сервер получает идентификатор владельца из сессии и добавляет проверку владельца в сам запрос к базе. Не доверяйте идентификатору пользователя из формы.
 
-// ✅ Правильно: constant-time сравнение для секретов
-const isValid = timingSafeEqual(provided, expected);
+### 3.5 Функции Yandex Cloud
 
-// ✅ Правильно: rate limiting per-user
-const allowed = await checkRateLimit(userId, 60); // 60 req/hour
+Используйте Node.js, TypeScript и утилиты `yc-functions/_shared`. Все входные данные проверяйте до изменения БД. Учитывайте лимиты на пользователя и анонимные запросы, отделяйте права пользователя от служебных прав. Параметры SQL передавайте отдельно от текста запроса. Секреты сравнивайте за постоянное время при равной длине.
 
-// ✅ Правильно: CORS через shared utility
-if (req.method === "OPTIONS") return handleCorsPreflight(req);
+Для запросов с cookie проверяйте источник на сервере, используйте общий обработчик OPTIONS и точный список разрешённых адресов. Не разрешайте `*` для запросов с учётными данными. Не возвращайте клиенту технические детали исключения. В журнале оставляйте безопасный код, этап и идентификатор запроса без тела, токенов и учётных данных.
 
-// ✅ Правильно: service_role только где действительно нужен
-save-quiz-result: anon key достаточно
-billing-admin-grant-pro: service_role необходим
+### 3.6 Администрирование
 
-// ❌ Неправильно: хардкод CORS origins
-const headers = { 'Access-Control-Allow-Origin': '*' };
+Клиент обращается к `/api/admin/*` через `services/adminApi.ts` и `services/apiClient.ts`. Обработчик `yc-functions/api-admin` проверяет сессию, активность сотрудника, состояние профиля, разрешение и требуемый уровень MFA.
 
-// ❌ Неправильно: API-ключи в клиентском коде
-const GEMINI_KEY = "AIzaSy..."; // УТЕЧКА
-3.6 Admin surface
-
-ПРАВИЛО: Фронт админки ходит только в `admin-api` через `services/adminApi.ts`.
-ПРАВИЛО: `admin-api` использует QuizFlow session, active `admin_staff`, profile status, permission и повышенный уровень `mfa` текущей server-side сессии.
 ПРАВИЛО: staff permissions — только whitelist из `admin_role_permissions`; overrides должны проходить CHECK constraint.
 ПРАВИЛО: UUID остаются canonical ID. `account_code` и `quiz_display_codes` — только display/search aliases, не секреты доступа.
-ПРАВИЛО: Списки пользователей/квизов в админке читать только через `admin-api?action=users|quizzes`; поиск по цифровым ID выполняется на Edge Function, не прямыми запросами клиента к таблицам.
-ПРАВИЛО: Блокировки пользователей и модерацию квизов выполнять только через `admin-api` POST actions `user-status` и `quiz-moderation`.
+ПРАВИЛО: Списки пользователей/квизов в админке читать только через `GET /api/admin/users` и `GET /api/admin/quizzes`; поиск по цифровым ID выполняется на сервере, не прямыми запросами клиента к таблицам.
+ПРАВИЛО: Блокировки пользователей и модерацию квизов выполнять только через `POST /api/admin/user-status` и `POST /api/admin/quiz-moderation`.
 ПРАВИЛО: Удаление квиза из админки по умолчанию только soft-delete (`moderation_status='deleted'`, `deleted_at`), физический delete требует отдельного явно согласованного сценария.
 ПРАВИЛО: При добавлении admin-действия писать audit через `writeAdminAudit(...)` с `actor_user_id`, `permission`, `target_type`, `target_id`, `outcome`.
 ЗАПРЕТ: Не читать/писать `admin_staff`, `admin_staff_permissions`, `admin_audit_log` напрямую из клиента.
-ЗАПРЕТ: Не полагаться на frontend checks для авторизации; все права проверяются в Edge Function.
+ЗАПРЕТ: Не полагаться на frontend checks для авторизации; все права проверяются на сервере.
 
-3.7 CSS и стили
-TypeScript
+### 3.7 CSS и стили
+
+```tsx
 
 // ✅ Правильно: Tailwind utility classes
 <div className="flex items-center gap-2 p-4 bg-white rounded-xl shadow-sm">
@@ -393,21 +344,19 @@ if (safeUrl) r.style.setProperty('--bg-image', `url('${safeUrl}')`);
 
 // ❌ Неправильно: inline styles для повторяющихся паттернов
 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-4. ПРАВИЛА ТЕСТИРОВАНИЯ
-4.1 Инфраструктура тестов
-text
+```
 
-3 runner-а:
-  Deno   (204 теста) — Edge Functions + _shared
-  Vitest (562 теста) — Frontend: utils, services, engine, router, components
-  SQL    (~48 тестов) — Миграции, RPC, constraints, RLS
+## 4. Правила тестирования
 
-Команды:
-  npm test              — Vitest
-  npm run test:functions — Deno
-  psql $URL -f *.sql    — SQL (ручной)
-4.2 Правила написания тестов
-TypeScript
+### 4.1 Инфраструктура
+
+После `npm ci` и `npm run install:functions` запускайте `npm run lint`, `npm run test:coverage`, `npm run lint:functions` и `npm --prefix yc-functions run test:coverage`. Соберите сервер через `npm --prefix yc-functions run build`, затем клиент через `VITE_API_URL=/api npm run build`. В production URL задаёт конфигурация выпуска.
+
+Интеграции пересоздают схему public. Список изолированных локальных баз, необходимые переменные и команды приведены в [README](README.md#проверки). Не запускайте административные интеграции одновременно с Playwright для админки. Не используйте базу демонстрационного стенда. Проверки платёжных и ИИ-сервисов выполняйте с локальными подменами.
+
+### 4.2 Правила написания тестов
+
+```ts
 
 // ✅ Правильно: тест имеет assertion
 it("returns empty string for null", () => {
@@ -419,10 +368,8 @@ it("should work", () => {
   processNode("a"); // и всё? что проверяем?
 });
 
-// ✅ Правильно: моки через vi.mock, а не модификацию import.meta.env
-vi.mock("../supabaseClient", () => ({
-  supabase: { auth: { signUp: mockSignUp } },
-}));
+// Изолируйте сетевые зависимости.
+vi.mock("../apiClient", () => ({ api: { getQuiz: vi.fn() } }));
 
 // ✅ Правильно: fake timers для async logic
 vi.useFakeTimers();
@@ -431,9 +378,8 @@ await vi.runAllTimersAsync();
 expect(renderError).toHaveBeenCalled();
 vi.useRealTimers();
 
-// ✅ Правильно: overrides вместо мока compile-time env
-// env.ts принимает overrides параметр
-getClientSupabaseConfig({ url: "https://test.co", key: "key" });
+// Передавайте явный адрес в тесте конфигурации.
+expect(getApiBaseUrl({ apiUrl: "/api/" })).toBe("/api");
 
 // ✅ Правильно: resetState() в beforeEach
 beforeEach(() => {
@@ -445,37 +391,33 @@ beforeEach(() => {
 it("does not match a RuTube-looking path on another hostname", () => {
   expect(getRutubeId("https://evil.com/rutube.ru/video/abc")).toBeNull();
 });
-4.3 Что тестировать в первую очередь
-text
+```
+
+### 4.3 Что тестировать в первую очередь
 
 1. Безопасность — XSS, URL sanitization, escaping
 2. Движок квиза — processNode, executeLogic, circuit breaker
 3. Генератор HTML — double injection, </script> escaping
 4. Zustand сторы — optimistic updates, rollback, event bus
-5. Edge Functions — validation, CORS, rate limiting
+5. Серверные обработчики — валидация, CORS, права и лимиты
 6. Утилиты — parseText, safeCssUrl, videoUtils
-4.4 Что НЕ тестировать (пока)
-text
+### 4.4 Браузерные сценарии
 
-- Визуальные regression (нет Playwright)
-- Сложные визуальные состояния без устойчивого DOM-контракта
-- CSS стили
-- Third-party библиотеки (React Flow, Framer Motion)
+Проверяйте видимость, клавиатуру, фактический клик или касание и состояние после ответа API. Не привязывайте тесты к внутренностям React Flow и Framer Motion. Используйте стабильные имена доступности и отдельные порты. При задержке запроса в тесте передавайте его следующему обработчику через `route.fallback()`. Внешний API в сборке для проверки изолирован от сети.
 
-### 4.6 Два пути доставки движка — НЕЛЬЗЯ путать
+Для редактора проверяйте три минуты простоя, смену имени во время медленной записи, восстановление после перезагрузки, конфликт вкладок и исчерпание квоты хранилища. Для результатов имитируйте потерю подтверждения после COMMIT и сверяйте число прохождений в аналитике. При пагинации проверяйте весь набор полученных курсоров, включая цикл из нескольких страниц. Повтор после 503 должен сохранять исходный курсор. При смене фильтров отменяйте старый запрос и начинайте с чистой истории.
 
-| Режим | Файл | Метод | CSP |
-|-------|------|-------|-----|
-| preview (srcdoc) | quizEngine.entry.ts | new Function(script)() | 'unsafe-eval' |
-| standalone export | quizEngine.ts | inline <script> | 'unsafe-inline' |
+### 4.5 Доставка движка
 
-НЕЛЬЗЯ: использовать inline <script> в preview-режиме
-НЕЛЬЗЯ: использовать new Function() в standalone-экспорте
-НЕЛЬЗЯ: добавлять 'unsafe-inline' в родительский CSP index.html
+В `srcdoc` исполняемый код приходит с того же сайта отдельным модулем. Сборка использует хешированные имена движка и загрузчика сценариев. Данные передаются через блок `application/json`. Сценарии шести шаблонов компилируются отдельно. Старый универсальный загрузчик в `/assets/` сохранён только для ранее открытых страниц. Не добавляйте исполняемые inline-скрипты в preview и не ослабляйте CSP родительского `index.html`. Не передавайте пользовательский код в `Function`.
 
-5. ПРАВИЛА GIT И CI/CD
-5.1 Коммиты
-text
+В HTML для выгрузки общий движок встраивается как IIFE. Сохраняйте автономное открытие и проверяйте отсутствие второй инициализации. Не используйте `new Function` в автономном движке. См. [архитектуру](QUIZ_ENGINE_ARCHITECTURE.md).
+
+## 5. Правила Git и CI/CD
+
+### 5.1 Коммиты
+
+```text
 
 Формат: <type>(<scope>): <описание>
 
@@ -495,7 +437,9 @@ text
   test(navigation): add circuit breaker tests for GoTo cycles
   feat(auth): add email confirmation flow via Yandex SMTP
 
-Auth policy:
+```
+
+Правила авторизации
   - Email/password signup requires email confirmation.
   - Signup confirmation uses a 6-digit HMAC-protected OTP stored in `auth_codes` and delivered through Yandex Cloud Postbox.
   - Transactional email uses only `postbox.cloud.yandex.net:587` with STARTTLS; credentials live in Lockbox.
@@ -503,18 +447,23 @@ Auth policy:
   - Registration, resend and password reset use neutral responses and must not reveal whether an email exists.
   - Social sign-in uses direct Yandex ID Authorization Code flow with `state` and PKCE S256; provider secrets never use `VITE_`.
   - OAuth redirect target is `/#/auth/confirm` so TanStack hash routing can finish session detection.
-5.2 Что проверять перед коммитом
-Bash
+
+### 5.2 Что проверять перед коммитом
+
+```sh
 
 npm run typecheck    # TypeScript без emit
 npm run lint:eslint  # ESLint flat config для frontend-кода
 npm run lint         # typecheck + ESLint
 npm test             # Vitest
 npm run lint:functions  # TypeScript-проверка Yandex Functions
-npm run test:functions  # Bundle Yandex Functions
+npm run test:functions  # Vitest и сборка серверных функций
 npm run build
-5.3 Файлы которые НЕЛЬЗЯ коммитить
-text
+```
+
+### 5.3 Файлы, которые нельзя коммитить
+
+```text
 
 .env                  # Реальные ключи
 .env.local            # Локальные override
@@ -522,43 +471,48 @@ coverage/             # Генерируется автоматически
 dist/                 # Билд-артефакты
 node_modules/
 *.log
-6. ПРАВИЛА РАБОТЫ С КОНКРЕТНЫМИ ФАЙЛАМИ
-6.1 services/quizEngine.ts
+.generated/
+.cache/
+test-results/
+playwright-report/
+```
 
-КРИТИЧНО: Это inline IIFE, встраиваемый как строка в standalone HTML.
-НЕЛЬЗЯ: ESM import/export внутри template literal
-НЕЛЬЗЯ: Ссылаться на внешние модули (safeCssUrl, parseText и т.д.)
-НУЖНО:  Все зависимости определять ВНУТРИ IIFE
-НУЖНО:  При изменении — менять тестируемую копию в services/*.ts
-НУЖНО:  Экранировать `, $ и \ в safePurifySource
-6.2 store/storeEvents.ts
+## 6. Правила работы с файлами
+
+### 6.1 services/quizEngine.ts
+
+Меняйте реализацию в `src/engine`. Зависимости должны входить в собранную IIFE. Не редактируйте `.generated/quizEngine.iife.js` вручную. После изменения тестируйте сборку Rollup для HTML и esbuild для preview.
+
+### 6.2 store/storeEvents.ts
 
 НЕЛЬЗЯ: Добавлять события без обновления StoreEvent union type
 НУЖНО:  Для каждого нового события — добавить тип + обработчик
 НУЖНО:  Каждый стор подписывается САМ, не через внешний код
-6.3 services/quizGenerator/renderTemplate.ts
-text
+
+После первого успешного POST `useQuizDataStore` передаёт через `QUIZ_CREATED` ключ черновика, ID, ревизию и видимость. `useAutosaveStore` записывает подходящие версии под постоянным ключом и только после успешной записи удаляет перенесённые версии из неизменившегося источника. Сохраняйте записи другой вкладки и неизвестные форматы. Для старой копии без `draftKey` используйте ID выбранной записи. При `AUTOSAVE_RESTORE` передавайте документ редактору и холсту без подмены данных другого проекта.
+
+### 6.3 services/quizGenerator/renderTemplate.ts
 
 КРИТИЧНО: .replace() ТОЛЬКО через callback: .replace(re, () => value)
           Иначе $1, $&, $$ в движке ломают HTML
 НУЖНО:    Проверять плейсхолдеры ДО замены (на оригинальном шаблоне)
-6.4 types.ts
-text
 
-Единственный файл типов для всего проекта.
+### 6.4 types.ts
+
+Общие контракты клиента храните здесь.
 Не определять типы внутри сторов или компонентов.
 Исключение: типы специфичные для одного модуля (indexing.ts types).
-6.5 supabase/functions/_shared/
-text
+### 6.5 yc-functions/_shared
 
-НУЖНО: Все Edge Functions используют shared утилиты
-НУЖНО: corsHeaders, jsonResponse, handleCorsPreflight из cors.ts
-НУЖНО: timingSafeEqual, sha256Hex из crypto.ts
-НУЖНО: UUID_RE, clampInt, str, clampPathData из validators.ts
-НЕЛЬЗЯ: Дублировать эти утилиты в отдельных функциях
-7. БАЗА ДАННЫХ
-7.1 Таблицы
-SQL
+Берите общие проверки и политики из `auth.ts`, `session.ts`, `cors.ts`, `pagination.ts`, `plans.ts` и `publication.ts`. Для БД используйте `db.ts` и `withTransaction`. Параметры TLS для функций, миграций и диагностики задаёт `postgres-ssl.cjs`. Проверяйте сертификат и имя из `PG_HOST`. Отключение TLS разрешено лишь локально вне production. Сохраняйте действующий формат ответов конкретного маршрута.
+
+## 7. База данных
+
+### 7.1 Основные таблицы
+
+```text
+users              — Учётные записи
+auth_sessions      — Серверные сессии
 
 quizzes            — Квизы пользователей (quiz_data как jsonb)
 quiz_results       — Результаты прохождений
@@ -567,7 +521,7 @@ plans              — Тарифные планы
 subscriptions      — Подписки пользователей
 payments           — Платежи
 ai_rate_limits     — Rate limiting AI-запросов
-csp_rate_limits    — Rate limiting CSP-репортов
+csp_reports        — Отчёты CSP
 profiles           — Профили пользователей + 6-значный account_code
 quiz_display_codes — Display-коды квизов по visibility (2/3/4+ цифры)
 quiz_code_counters — Счётчики display-кодов квизов
@@ -575,133 +529,51 @@ admin_staff        — Staff-роли админки
 admin_role_permissions — Role → permission whitelist
 admin_staff_permissions — Per-user permission overrides
 admin_audit_log    — Аудит административных действий
-7.2 RLS — обязательно
-text
+```
 
-ПРАВИЛО: Каждая таблица с пользовательскими данными — RLS ON
-ПРАВИЛО: Политики максимально узкие (auth.uid() = user_id)
-ПРАВИЛО: INSERT для quiz_results — требует проверку quiz_id EXISTS
-ПРАВИЛО: service_role — только там где без него нельзя
-ПРАВИЛО: Admin tables закрыты от `anon/authenticated`; доступ только через `admin-api`
-7.3 Миграции
-text
+### 7.2 Изоляция данных
 
-Формат: YYYYMMDDHHMMSS_description.sql
-Порядок: всегда последовательный, без пропусков
-Идемпотентность: CREATE IF NOT EXISTS, ON CONFLICT DO NOTHING
-Тесты: supabase/tests/*.test.sql с SAVEPOINT/ROLLBACK
-8. БИЛЛИНГ
-8.1 Тарифы
-text
+Обязательны ограничения доступа, минимальные привилегии и проверка владельца во всех запросах с частными данными. Для новых таблиц пользовательских данных предусматривайте RLS и узкие политики с учётом роли подключения. Проверяйте их с реальным контекстом PostgreSQL. Сохраняйте действующие политики и ограничения. Открытый доступ к административным таблицам запрещён.
 
-Free:        0 ₽     — 3 квиза, базовый AI, с брендингом
-PRO Monthly: 399 ₽   — безлимит, все ноды, без брендинга
-PRO Yearly:  3490 ₽  — то же, скидка 27%
-8.2 Правила
-text
+Перед записью результата проверьте существование квиза и доступность прохождения. Публикуемый снимок отделён от черновика. Гость не должен получать частные поля автора. Смена аккаунта не должна переносить ответы API, черновики и резервные копии между пользователями.
 
-НЕЛЬЗЯ: Хардкодить тарифы на клиенте (кроме HARDCODED_PRO_PLANS для неавториз.)
-НУЖНО:  Источник истины — БД (таблица plans)
-НУЖНО:  Paywall через useEntitlementStore.isPro() / hasFeature()
-НУЖНО:  BILLING_WEBHOOK_SECRET — 32+ символов, constant-time compare
-НУЖНО:  process_payment_atomic — идемпотентный (ON CONFLICT DO NOTHING)
-9. ДЕПЛОЙ
-9.1 Фронтенд — Yandex Object Storage + CDN
-text
+Сохраняйте оригинал `legacyThemeMigration` для автора. Исключайте его из ответа для участника по открытой и непубличной ссылке, из полной галереи и из документа плеера. Не отправляйте участникам `editorNote`, в том числе в выгружаемом HTML. Проверяйте уже одобренные снимки и квизы, доступные по ссылке.
 
-Bucket: potok-static
-SPA fallback: error page = index.html
-Cache: assets — immutable, index.html — no-cache
-CDN: Yandex CDN с TLS
-ПРАВИЛО: В Object Storage бакет может содержать не только frontend-статику, но и media/uploads, CDN access logs и служебные префиксы.
-ПРАВИЛО: НЕЛЬЗЯ запускать `aws s3 sync dist/ s3://$YC_BUCKET --delete` или любой root-level sync с `--delete`.
-ПРАВИЛО: `--delete` разрешён только для контролируемого frontend-префикса `s3://$YC_BUCKET/assets` при синхронизации `dist/assets`.
-ПРАВИЛО: Корневые файлы сборки (`index.html`, `play.html`, `__quiz_engine.js`, root `.css/.js/.svg/.png/.ico` и т.п.) загружать точечно через `aws s3 cp` без `--delete`.
-ПРАВИЛО: Перед изменением deploy-скриптов проверять, что они не удаляют чужие ключи бакета: media paths, timestamp/log paths, CDN logs, user uploads.
-9.2 Backend — Supabase Edge Functions
-Bash
+### 7.3 Миграции
 
-supabase functions deploy <function-name>
-# После изменения RPC — передеплоить функции
-9.3 CI/CD — GitHub Actions
-text
+Базовая схема — `yc_migration.sql`. Затем применяйте `yc-functions/migrations/NNN_description.sql` по номеру. Для новых изменений добавляйте идемпотентную миграцию, проверки ограничений, внешних ключей и индексов. Не редактируйте ранее учтённую миграцию с сохранённой контрольной суммой. До применения проверяйте резервную копию, повторный запуск и восстановление в отдельной БД.
 
-Обязательные шаги:
-1. npm ci
-2. npm run install:functions
-3. npm run lint (TypeScript typecheck + ESLint)
-4. npm test
-5. npm run lint:functions
-6. npm run test:functions
-7. npm run build
-8. aws s3 sync dist/assets → s3://$YC_BUCKET/assets --delete
-9. aws s3 cp root files → s3://$YC_BUCKET/ без --delete
-10. CDN cache purge (опц.)
+## 8. Биллинг
 
-`.github/workflows/ci.yml` запускает frontend tests и Yandex Functions
-typecheck/bundle на push/PR. `.github/workflows/deploy.yml` повторяет проверки
-перед загрузкой артефактов, поэтому тесты являются обязательным deploy gate.
-10. КОНТЕКСТ ДЛЯ ЗАДАЧ
-При добавлении нового типа ноды
-text
+Сверяйте [описание тарифов](SUBSCRIPTIONS.md) с `yc-functions/_shared/plans.ts` и `public.get_effective_entitlement`. Цены берите из таблицы `plans`. Значения для гостевого экрана должны совпадать с опубликованными ценами. Клиент показывает права через `useEntitlementStore`. Сервер проверяет их независимо, включая одновременное создание квизов и квоты ИИ за сутки UTC.
 
-1. Тип в types.ts (CustomNodeType enum + интерфейс данных)
-2. Компонент в components/customNodes/MyNode.tsx (+ React.memo)
-3. Регистрация в QuizEditor/nodeTypes.ts
-4. Добавление в Sidebar.tsx (палитра)
-5. Обработка в quizEngine.ts (renderNode + executeLogic)
-6. Обработка в тестируемых копиях (services/navigation.ts)
-7. Панель настроек в SettingsPanel.tsx
-8. Тесты
-При добавлении нового события в event bus
-text
+Храните `BILLING_WEBHOOK_SECRET` длиной от 32 символов только на сервере, сравнивайте за постоянное время. Сохраняйте идемпотентность применения платежа, проверяйте данные у провайдера в штатном процессе. В тестах используйте заглушки.
 
-1. Расширить StoreEvent union в storeEvents.ts
-2. Эмитить: storeEvents.emit('MY_EVENT', payload)
-3. Подписаться: storeEvents.on('MY_EVENT', handler)
-4. Тест
-При добавлении новой Edge Function
-text
+## 9. Выпуск
 
-1. supabase/functions/my-function/index.ts
-2. Использовать _shared/ утилиты (cors, crypto, validators)
-3. Задокументировать secrets в README
-4. Добавить CORS-origin в env
-5. Деплой: supabase functions deploy my-function
-6. Тесты: рядом с файлом index.test.ts
-При изменении схемы БД
-text
+### 9.1 Статика и CDN
 
-1. Новая миграция в supabase/migrations/
-2. RLS политики для новых таблиц
-3. CHECK constraints для критичных полей
-4. FK indexes для foreign keys
-5. SQL тесты в supabase/tests/
-6. supabase db push
-11. KNOWN ISSUES И ТЕХНИЧЕСКИЙ ДОЛГ
-Открытые проблемы (актуально на 2026-07-02)
-text
+Используйте план `deploy/static-files.mjs`. Для просмотра после сборки выполните `node deploy/static-files.mjs --dry-run`. Загружайте файлы с хешем прежде остальных ресурсов, затем HTML, в самом конце `index.html`. Политику `immutable` применяйте только к версионированным файлам. Постоянные пути требуют перепроверки.
 
-P2: structuredClone × 50 snapshots в истории → до 100MB RAM
-    (нужен structural sharing через immer или delta-based history)
+Запрещена синхронизация с удалением как для корня бакета, так и для `assets`. Сохраняйте старые ресурсы для открытых вкладок, медиа, пользовательские загрузки, журналы CDN и другие префиксы. Проверяйте доставку документов из `legal/`.
 
-P2: ESLint warnings baseline 419 → 331 → 0
-    (отдельная задача: ESLINT_WARNINGS_TASK.md; Phase 1 unused/prefer-const закрыта; дальше any → React hooks/refresh)
+### 9.2 Функции и CI
 
-P2: toast вызовы внутри сторов (side effect coupling)
-    (нужно вынести в presentation layer)
+Общая проверка описана в [verify.yml](.github/workflows/verify.yml). [CI](.github/workflows/ci.yml) и [выпуск](.github/workflows/deploy.yml) используют её повторно. Для выпуска берутся проверенные артефакты конкретного коммита. Push в `main` запускает обновление функций и статики. Ручные режимы разделены. Подробности см. в [инструкции](deploy/README.md), включая проверки и откат. Не публикуйте изменения без разрешения владельца.
 
-P2: collapseVariableChainToEffects в useCanvasStore
-    (бизнес-логика, должна быть в services/)
+## 10. Изменения проекта
 
-P3: quiz_results INSERT WITH CHECK (true) — открытый endpoint
-    (нужен rate-limit + проверка quiz_id EXISTS + is_published)
+- Для нового узла обновите `types.ts`, `components/customNodes`, `components/QuizEditor/nodeTypes.ts`, палитру `components/Sidebar.tsx` и настройки. Добавьте обработку в `src/engine/renderers` либо `src/engine/logic.ts`, обновите константы, валидацию графа и тесты.
+- Для нового события обновите тип и обработчики в `store/storeEvents.ts`. Проверьте подписку и очистку состояния.
+- Для действия API добавьте обработчик в `yc-functions`, подключите к `api-router`, проверьте валидацию, права, CORS, лимиты и аудит. Опишите имена переменных без значений. Проверьте клиент, старые контракты и интеграции.
+- Для изменения схемы следуйте разделу 7.3. Проверьте совместимость с предыдущей версией приложения. Обновите перечень пакуемых SQL и шаги применения, если нужно.
 
-P3: Нет isDirty флага для предупреждения о потере данных
+## 11. Технический долг и история
 
-P3: clearCanvas стирает undo-историю (нет возможности отменить)
-Закрытые проблемы (для контекста)
-text
+Оценивайте расход памяти истории больших схем, связь уведомлений с состоянием, перенос логики из `useCanvasStore` и поведение undo после очистки по воспроизводимым сценариям. Для выпуска отдельно подтвердите доступность публичного каталога, расписание очистки и резервные копии в облаке.
+
+### Исторические отметки
+
 
 ✅ safeCssUrl ReferenceError в standalone HTML (2026-06-09)
 ✅ Double injection скрипта движка (2026-06-09)
@@ -714,7 +586,9 @@ text
 ✅ RLS отсутствует на ai_rate_limits (Phase 0+1)
 ✅ Race condition в rate limit (Phase 0+1)
 ✅ Webhook idempotency (Phase 0+1)
-12. ОТВЕТЫ НА ЧАСТЫЕ ВОПРОСЫ АГЕНТА
+
+## 12. Ответы на частые вопросы
+
 "Могу ли я использовать any?"
 Нет. Используй unknown + type narrowing, или generic constraint.
 Исключение: as any внутри vi.mock() в тестах — допустимо.
@@ -728,81 +602,43 @@ text
 Ты проверил bundle size через bundlephobia.com
 "Где определять типы?"
 Общие типы → types.ts
-Типы модуля → рядом с модулем (например services/indexing.ts)
+Типы модуля → рядом с модулем (например src/engine/types.ts)
 Типы компонента → inline в props interface
 "Как тестировать async-логику с setTimeout?"
-TypeScript
+
+```ts
 
 vi.useFakeTimers();
 doSomethingWithTimeout();
 await vi.runAllTimersAsync();
 expect(result).toBe(expected);
 vi.useRealTimers();
-"Как мокнуть import.meta.env?"
-Не мокать. Вместо этого передавать env как параметр:
+```
 
-TypeScript
+Для unit-тестов конфигурации передавайте override в чистую функцию. Проверяйте подстановку Vite на собранном приложении с относительным и абсолютным URL.
 
-// ❌ vi.stubEnv('VITE_URL', 'https://test.co') — compile-time, не работает
-// ✅ getConfig({ url: 'https://test.co' }) — runtime override
-"Движок квиза или тестируемая копия — что менять?"
-Оба. Сначала меняешь тестируемую копию (services/*.ts), пишешь тест,
-убеждаешься что зелёный, потом синхронизируешь quizEngine.ts.
+Для изменения движка добавляйте регрессионный тест и правьте `src/engine`. Для самостоятельных сценариев проверяйте `services/templates/runtime.ts` и выбранный шаблон.
 
 "Как добавить звук/медиа в движок?"
 Через sanitizeAssetUrl() — проверить URL перед использованием.
 Через safePlayAudio() — обработать rejected play promise.
-Не забыть cleanupMedia() при смене ноды.
+Не забыть cleanupAllMedia() при смене ноды.
 
-### 4.6 Два пути доставки движка — НЕЛЬЗЯ путать
+## 13. Метрики качества
 
-| Режим | Файл | Метод | CSP |
-|-------|------|-------|-----|
-| preview (srcdoc) | quizEngine.entry.ts | new Function(script)() | 'unsafe-eval' |
-| standalone export | quizEngine.ts | inline <script> | 'unsafe-inline' |
+Фактические числа берите из свежего запуска. Клиентский и серверный Vitest измеряются отдельно, браузерные и интеграционные сценарии учитываются отдельно от покрытия. Пороги задаются в `vitest.config.ts` и `yc-functions/vitest.config.mts`. Не снижайте их для прохождения сборки. ESLint должен завершаться без предупреждений. Стремитесь покрыть 60% кода и 90% критических путей, включая вход, редактор, публикацию и прохождение.
 
-НЕЛЬЗЯ: использовать inline <script> в preview-режиме
-НЕЛЬЗЯ: использовать new Function() в standalone-экспорте
-НЕЛЬЗЯ: добавлять 'unsafe-inline' в родительский CSP index.html
+## 14. Обновление этого файла
 
-13. МЕТРИКИ КАЧЕСТВА
-Текущее состояние
-text
+Обновляйте `RULS.md` при изменении типов узлов, сторов, событий, функций, архитектуры, известных проблем, тарифов или CI/CD. В журнале указывайте дату, причину и затронутые разделы.
 
-Тесты:                609 (Deno 197 + Vitest 412), плюс SQL
-Покрытие:              ~40% кодовой базы (оценка)
-Критические пути:      ~70% покрыто
-Production-баги:       7 закрыто в этой сессии
-Security audit phases: 0+1+2+3+5(P0) завершены
-Целевое состояние
-text
+### 2026-12-20 — Актуализация после аудита
 
-Тесты:                ~800
-Покрытие:              ~60%
-Критические пути:      ~90%
-ESLint:                Настроен с strict rules
-Coverage threshold:    В CI, блокирует merge
-E2E:                   Playwright для auth → editor → publish → play
-14. ОБНОВЛЕНИЕ ЭТОГО ФАЙЛА
-При любом из следующих изменений — обновить RULES.md:
-
-Новый тип ноды
-Новый стор
-Новая Edge Function
-Новое событие в event bus
-Изменение архитектурного решения
-Закрытие/открытие known issue
-Изменение тарифов
-Изменение CI/CD пайплайна
-Формат обновления:
-
-text
-
-### YYYY-MM-DD — Описание изменения
-- Что изменилось
-- Почему
-- Какие разделы обновлены
-```
+- Обновлены разделы 2–14 для Yandex Cloud, единой сборки движка, изолированных тестов, доставки ресурсов и проверки выпуска.
+- Для двух режимов API проверяйте домен возврата Yandex ID по `deploy/AUTH_CUTOVER.md`. Публичные ссылки сверяйте с заголовком карточки и проверяйте резервный переход в плеер при 503.
+- Уточнены доставка отдельных сценариев и правила подключения к PostgreSQL в разделах 4.5 и 6.5 после проверки TLS.
+- В разделах 2.2, 4.4, 6.2, 6.5 и 7.2 уточнены перенос черновиков, восстановление после задержек, границы публичных данных, текущие общие модули и проверки постраничной загрузки и повторной отправки.
+- Старые записи ниже описывают состояние на момент их создания. Не используйте исторические команды для выпуска.
 
 ### 2026-07-02 — Локальный и CI verify gate
 - Добавлен корневой `npm run verify`: устанавливает зависимости `yc-functions`, запускает frontend typecheck, Vitest, typecheck/bundle Yandex Functions и production build.

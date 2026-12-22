@@ -1,3 +1,5 @@
+> **Архив.** Здесь описано прежнее состояние проекта. Текущие инструкции и проверки находятся в [README](README.md) и [рабочем процессе CI](.github/workflows/verify.yml).
+
 # Поток — Test Results
 
 Accumulated test results across all 3 runners (Deno, Vitest, SQL).
