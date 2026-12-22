@@ -229,6 +229,7 @@ export interface TextInputNodeData extends BaseNodeData {
   title?: string;
   question?: string;
   keyword?: string;
+  acceptedAnswers?: string[];
   placeholder?: string;
 }
 
@@ -654,6 +655,8 @@ export interface QuizData {
 }
 
 export interface Quiz {
+  node_count?: number;
+  question_count?: number;
   revision?: number;
   has_published_version?: boolean;
   id: string;
@@ -688,6 +691,8 @@ export interface PublicQuiz {
 }
 
 export interface QuizResult {
+  started_at?: string;
+  completed_at?: string;
   score_trust?: 'unverified';
   id: string;
   created_at: string;
@@ -704,6 +709,7 @@ export interface QuizResult {
 }
 
 export interface PathEvent {
+  edgeId?: string;
   nodeId: string;
   nodeType: string;
   nodeLabel: string;
@@ -714,6 +720,7 @@ export interface PathEvent {
 export type SessionStatus = "in_progress" | "completed" | "abandoned";
 
 export interface QuizSession {
+  final_node_title?: string;
   id: string;
   created_at: string;
   updated_at: string;
@@ -748,6 +755,8 @@ export interface QuizTemplate {
 // --- Autosave ---
 
 export interface AutosavePayload {
+  /** Groups checkpoints of one unsaved quiz across edits and recovery. */
+  draftKey?: string;
   quizDataBase?: Partial<QuizData>;
   currentQuizVisibility?: QuizVisibility | null;
   currentQuizId: string | null;
@@ -816,13 +825,6 @@ export interface Entitlement {
   };
   valid_until: string | null;
   source: 'system' | 'admin' | 'promo';
-}
-
-export interface BillingSnapshot {
-  entitlement: Entitlement;
-  subscription: Subscription | null;
-  payments: Payment[];
-  plans: Plan[];
 }
 
 // --- Administration ---
@@ -1011,7 +1013,7 @@ export interface AdminModerateQuizResponse {
   generated_at: string;
 }
 
-export interface AdminProfileSummary {
+interface AdminProfileSummary {
   account_code: number | null;
   display_name: string | null;
   username: string | null;
@@ -1161,7 +1163,7 @@ export interface UserSupportTicket {
 }
 
 /** Ноды, доступные только в PRO. Источник истины — runtime, плюс фоллбэк в коде. */
-export const PRO_NODE_TYPES: ReadonlySet<CustomNodeType> = new Set<CustomNodeType>([
+const PRO_NODE_TYPES: ReadonlySet<CustomNodeType> = new Set<CustomNodeType>([
   CustomNodeType.MultipleChoice,
   CustomNodeType.Variable,
   CustomNodeType.Condition,
