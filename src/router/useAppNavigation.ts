@@ -1,5 +1,4 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useQuizDataStore } from '../../store/useQuizDataStore';
 import type { Quiz, PublicQuiz, QuizTemplate } from '../../types';
 
 /**
@@ -76,16 +75,19 @@ export function useAppNavigation() {
 
     createAndOpenEditor: async (template?: QuizTemplate) => {
       if (template) {
+        const { useQuizDataStore } = await import('../../store/useQuizDataStore');
         useQuizDataStore.getState().setPendingTemplate(template);
       }
       await navigate({ to: '/editor' });
     },
 
-    clonePublicQuizAndEdit: async (publicQuiz: PublicQuiz) => {
+    clonePublicQuizAndEdit: async (publicQuiz: PublicQuiz, signal?: AbortSignal) => {
+      const { useQuizDataStore } = await import('../../store/useQuizDataStore');
+      if (signal?.aborted) return;
       const newId = await useQuizDataStore
         .getState()
-        .cloneAndEditPublicQuiz(publicQuiz);
-      if (newId) {
+        .cloneAndEditPublicQuiz(publicQuiz, signal);
+      if (newId && !signal?.aborted) {
         await navigate({
           to: '/editor/$quizId',
           params: { quizId: newId },
@@ -94,6 +96,7 @@ export function useAppNavigation() {
     },
 
     duplicateAndOpen: async (quizId: string) => {
+      const { useQuizDataStore } = await import('../../store/useQuizDataStore');
       const newId = await useQuizDataStore.getState().duplicateQuiz(quizId);
       if (newId) {
         await navigate({
