@@ -67,6 +67,14 @@ for (const [mode, path] of Object.entries(paths)) {
       }
       const root = frame.locator('html');
       await expect.poll(() => root.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (templateId === 'army' && page.viewportSize()?.width === 320) {
+        // Larger fallback fonts must leave space for the progress bar on narrow screens.
+        await root.evaluate(el => { el.style.fontSize = '18px'; });
+        const bar = frame.locator('.top-progress-bar-bg');
+        expect(await bar.evaluate(el => el.clientWidth)).toBeGreaterThan(0);
+        expect(await root.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        await root.evaluate(el => { el.style.removeProperty('font-size'); });
+      }
       if (templateId === 'screenQuiz') {
         await expect(frame.getByText(/Готово/i).first()).toBeVisible();
         expect(results).toHaveLength(0);

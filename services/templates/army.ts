@@ -1383,9 +1383,20 @@ const armyTemplate = `
             }
             .journal-panel { max-height: 200px; }
             .profile-panel { max-height: 250px; }
-            .top-header { padding: 12px 20px; }
+            .top-header { padding: 12px 20px; overflow-wrap: anywhere; }
             .match-grid { grid-template-columns: 1fr; }
             body { height: auto; overflow: auto; }
+        }
+
+        @media (max-width: 480px) {
+            .progress-ribbon {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) auto;
+                gap: 8px 12px;
+                padding: 12px;
+            }
+            .progress-label { overflow-wrap: anywhere; }
+            .top-progress-bar-bg { grid-area: 2 / 1 / 3 / -1; width: 100%; }
         }
     </style>
 </head>
