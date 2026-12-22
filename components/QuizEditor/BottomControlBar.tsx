@@ -52,18 +52,18 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
         const viewport = getViewport();
         setViewport(
             { ...viewport, zoom: value / 100 },
-            { duration: getMotionDuration(300, motionPreferences) },
+            { duration: getMotionDuration(300, { reduceMotion, simplified }) },
         );
         setShowPresets(false);
-    }, [getViewport, motionPreferences.reduceMotion, motionPreferences.simplified, setViewport]);
+    }, [getViewport, reduceMotion, simplified, setViewport]);
 
     const handleFitView = useCallback(() => {
         fitView({
             padding: 0.2,
-            duration: getMotionDuration(400, motionPreferences),
+            duration: getMotionDuration(400, { reduceMotion, simplified }),
             maxZoom: ZOOM.FIT_MAX,
         });
-    }, [fitView, motionPreferences.reduceMotion, motionPreferences.simplified]);
+    }, [fitView, reduceMotion, simplified]);
 
     return (
         <div className="flex items-center gap-2 p-2 bg-white rounded-2xl border border-slate-200 shadow-2xl shadow-slate-200/50">

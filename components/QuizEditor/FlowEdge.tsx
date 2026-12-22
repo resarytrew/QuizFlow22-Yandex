@@ -101,5 +101,3 @@ export const FlowEdge: React.FC<EdgeProps> = React.memo(({
         </>
     );
 });
-
-export const edgeTypes = { default: FlowEdge };

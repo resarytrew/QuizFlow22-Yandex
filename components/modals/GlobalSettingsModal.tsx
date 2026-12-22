@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import CustomizationTab, {
+import CustomizationTab from '../settings/CustomizationTab';
+import {
   SETTINGS_SECTIONS,
   type SettingsSectionId,
-} from '../settings/CustomizationTab.tsx';
+} from '../settings/settingsSections';
 
 interface Props {
   isOpen: boolean;

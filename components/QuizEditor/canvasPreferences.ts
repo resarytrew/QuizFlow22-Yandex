@@ -1,7 +1,7 @@
 import { BackgroundVariant } from 'reactflow';
 import type { BoardSettings } from '../../types';
 
-export interface CanvasBackgroundConfig {
+interface CanvasBackgroundConfig {
   visible: boolean;
   variant: BackgroundVariant;
   gap: number;

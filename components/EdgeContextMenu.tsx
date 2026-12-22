@@ -164,15 +164,18 @@ const EdgeContextMenu: React.FC<EdgeContextMenuProps> = ({ id, top, left, onClos
   // ----- Variable suggestions (autocomplete) -----
   const variableSuggestions = useVariableSuggestions();
 
-  // ----- Initialize when edge changes -----
+  // Refresh external changes only until the user starts editing this edge.
+  const editedEdge = React.useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (isDirty && editedEdge.current === edge?.id) return;
+    editedEdge.current = edge?.id;
     const initialEffects = ((edge?.data?.effects || []) as Effect[]) ?? [];
     const initialLabel = (edge?.data?.label || edge?.label || '') as string;
     setDraftEffects(initialEffects);
     setDraftLabel(initialLabel);
     setDraftTarget(edge?.target ?? '');
     setIsDirty(false);
-  }, [edge?.id]);
+  }, [edge?.id, edge?.label, edge?.target, edge?.data?.label, edge?.data?.effects, isDirty]);
 
   // Close on outside click, but protect unsaved changes
   useEffect(() => {

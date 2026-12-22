@@ -1,4 +1,4 @@
-export interface ColorConfig {
+interface ColorConfig {
   gradient: string;
   bg: string;
   text: string;
