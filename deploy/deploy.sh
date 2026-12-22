@@ -40,44 +40,9 @@ if [ ! -d "$DIST_DIR" ]; then
   exit 1
 fi
 
-echo "==> Syncing immutable hashed assets (cache 1y) to s3://$YC_BUCKET/assets"
-aws --endpoint-url="$YC_S3_ENDPOINT" s3 sync "$DIST_DIR/assets" "s3://$YC_BUCKET/assets" \
-  --delete \
-  --cache-control "public, max-age=31536000, immutable"
-
-echo "==> Uploading immutable root assets (cache 1y)"
-find "$DIST_DIR" -maxdepth 1 -type f \( \
-  -name "*.js" -o \
-  -name "*.css" -o \
-  -name "*.woff" -o \
-  -name "*.woff2" -o \
-  -name "*.png" -o \
-  -name "*.jpg" -o \
-  -name "*.jpeg" -o \
-  -name "*.svg" -o \
-  -name "*.webp" -o \
-  -name "*.ico" \
-\) -print0 | while IFS= read -r -d '' file; do
-  aws --endpoint-url="$YC_S3_ENDPOINT" s3 cp "$file" "s3://$YC_BUCKET/$(basename "$file")" \
-    --cache-control "public, max-age=31536000, immutable"
-done
-
-echo "==> Uploading HTML and root files (no-cache)"
-find "$DIST_DIR" -maxdepth 1 -type f ! \( \
-  -name "*.js" -o \
-  -name "*.css" -o \
-  -name "*.woff" -o \
-  -name "*.woff2" -o \
-  -name "*.png" -o \
-  -name "*.jpg" -o \
-  -name "*.jpeg" -o \
-  -name "*.svg" -o \
-  -name "*.webp" -o \
-  -name "*.ico" \
-\) -print0 | while IFS= read -r -d '' file; do
-  aws --endpoint-url="$YC_S3_ENDPOINT" s3 cp "$file" "s3://$YC_BUCKET/$(basename "$file")" \
-    --cache-control "public, max-age=0, must-revalidate"
-done
+echo "==> Publishing versioned assets, documents and pages"
+export YC_BUCKET YC_S3_ENDPOINT
+node deploy/static-files.mjs
 
 echo "==> Applying website configuration"
 aws --endpoint-url="$YC_S3_ENDPOINT" s3api put-bucket-website \

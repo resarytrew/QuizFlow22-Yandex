@@ -29,7 +29,8 @@
     "test:integration": "vitest run --environment node integration --exclude \"integration/ai-quota.test.ts\" --exclude \"integration/results.test.ts\"",
     "build:admin-migration": "esbuild deploy/admin-migration.ts --bundle --platform=node --target=node22 --outfile=dist/admin-migration/index.cjs && node -e \"for(const v of ['004_admin_stabilization','005_admin_workspace','006_gallery_moderation','007_editor_versions']) require('fs').copyFileSync('migrations/'+v+'.sql','dist/admin-migration/'+v+'.sql')\"",
     "test:ai-quota:integration": "vitest run --environment node integration/ai-quota.test.ts",
-    "test:results:integration": "vitest run --environment node integration/results.test.ts"
+    "test:results:integration": "vitest run --environment node integration/results.test.ts",
+    "test:coverage": "vitest run --coverage --exclude \"integration/**\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.600.0",
@@ -45,6 +46,7 @@
     "@types/nodemailer": "^6.4.24",
     "@types/pg": "^8.11.0",
     "@types/qrcode": "^1.5.6",
+    "@vitest/coverage-v8": "^5.0.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.5.0",
     "vitest": "^5.0.0"

@@ -1,89 +1,55 @@
+# Compatibility entry point. Only the router may replace potok-api-quizzes.
 param(
   [Parameter(Mandatory=$true)]
+  [ValidateSet('api-router','cron-cleanup')]
   [string]$FunctionName,
-  [Parameter(Mandatory=$false)]
-  [string]$CloudFunctionName = "",
-  [Parameter(Mandatory=$false)]
-  [string]$EntryPoint = "index.handler",
-  [Parameter(Mandatory=$false)]
-  [string]$Runtime = "nodejs18",
-  [Parameter(Mandatory=$false)]
-  [int]$Memory = 256,
-  [Parameter(Mandatory=$false)]
-  [int]$Timeout = 30,
-  [Parameter(Mandatory=$false)]
-  [string]$FolderId = $(Read-Host "YC_FOLDER_ID"),
-  [Parameter(Mandatory=$false)]
-  [string]$ServiceAccountId = $(Read-Host "YC_SERVICE_ACCOUNT_ID"),
-  [Parameter(Mandatory=$false)]
-  [string]$LockboxSecretId = $(Read-Host "YC_LOCKBOX_SECRET_ID")
+  [string]$CloudFunctionName = '',
+  [ValidateSet('index.handler')][string]$EntryPoint = 'index.handler',
+  [ValidateSet('nodejs22')][string]$Runtime = 'nodejs22',
+  [int]$Memory = 0,
+  [int]$Timeout = 60,
+  [string]$FolderId = $env:YC_FOLDER_ID,
+  [string]$ServiceAccountId = '',
+  [string]$LockboxSecretId = '',
+  [switch]$Migrate
 )
 
-$ErrorActionPreference = "Stop"
-$ROOT = Split-Path -Parent $PSScriptRoot
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$router = $FunctionName -eq 'api-router'
+$target = if ($router) { 'potok-api-quizzes' } else { 'potok-cron-cleanup' }
+$expectedMemory = if ($router) { 512 } else { 256 }
+if (!$FolderId) { throw 'Set YC_FOLDER_ID or supply -FolderId' }
+if ($CloudFunctionName -and $CloudFunctionName -cne $target) { throw "Expected target $target" }
+if (($Memory -and $Memory -ne $expectedMemory) -or $Timeout -ne 60) { throw 'Unsupported resource overrides' }
+if (!$router -and $Migrate) { throw 'Migrations require api-router' }
 
-if (-not $CloudFunctionName) {
-  $CloudFunctionName = "potok-$FunctionName"
-}
-
-Write-Host "Building $FunctionName..." -ForegroundColor Cyan
-
-Push-Location $ROOT
+$priorFolder = $env:YC_FOLDER_ID
+$priorAccount = $env:POTOK_EXPECT_ACCOUNT
+$priorSecret = $env:POTOK_EXPECT_LOCKBOX
+Push-Location $root
 try {
-  npm run "build:$FunctionName"
-  if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+  $env:YC_FOLDER_ID = $FolderId
+  if ($ServiceAccountId) { $env:POTOK_EXPECT_ACCOUNT = $ServiceAccountId }
+  if ($LockboxSecretId) { $env:POTOK_EXPECT_LOCKBOX = $LockboxSecretId }
+  npm run "build:$($FunctionName.ToLowerInvariant())"
+  if ($LASTEXITCODE -ne 0) { throw 'Function build failed' }
+  if ($router) {
+    $flags = @()
+    if ($Migrate) {
+      npm run build:admin-migration
+      if ($LASTEXITCODE -ne 0) { throw 'Migration build failed' }
+      $flags += '--migrate'
+    }
+    node ../deploy/api-release.mjs api @flags
+    if ($LASTEXITCODE -ne 0) { throw 'API release failed' }
+  } else {
+    $ycPath = if ($env:YC_CLI) { $env:YC_CLI } else { 'yc' }
+    & ../deploy/deploy-public-quiz-seo.ps1 -Yc $ycPath -CleanupOnly
+  }
 } finally {
+  $env:YC_FOLDER_ID = $priorFolder
+  $env:POTOK_EXPECT_ACCOUNT = $priorAccount
+  $env:POTOK_EXPECT_LOCKBOX = $priorSecret
   Pop-Location
-}
-
-$distDir = "$ROOT\dist\$FunctionName"
-if (-not (Test-Path $distDir)) {
-  Write-Error "Build output not found: $distDir"
-  exit 1
-}
-
-$zipPath = "$ROOT\dist\$FunctionName.zip"
-if (Test-Path $zipPath) { Remove-Item $zipPath }
-
-Add-Type -Assembly "System.IO.Compression.Filesystem"
-[System.IO.Compression.ZipFile]::CreateFromDirectory($distDir, $zipPath)
-
-Write-Host "Package created: $zipPath" -ForegroundColor Green
-
-$secrets = @(
-  "PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD", "PG_DATABASE", "PG_CA_CERT",
-  "OTP_PEPPER", "SESSION_PEPPER", "MFA_ENCRYPTION_KEY",
-  "YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET",
-  "POSTBOX_SMTP_USER", "POSTBOX_SMTP_PASSWORD", "POSTBOX_FROM_EMAIL", "POSTBOX_FROM_NAME",
-  "YC_ACCESS_KEY_ID", "YC_SECRET_ACCESS_KEY", "S3_BUCKET",
-  "YOOKASSA_SHOP_ID", "YOOKASSA_SECRET_KEY",
-  "FRONTEND_URL", "ALLOWED_ORIGINS",
-  "BILLING_WEBHOOK_SECRET", "BILLING_ADMIN_SECRET",
-  "OPENROUTER_API_KEY", "AI_PROXY_ALLOWED_MODELS", "AI_PROXY_DEFAULT_MODEL",
-  "AI_PROXY_MAX_TOKENS", "AI_PROXY_MAX_PROMPT_CHARS", "AI_PROXY_REFERER",
-  "YC_CATALOG_ID", "YC_OAUTH_TOKEN"
-)
-
-$secretArgs = $secrets | ForEach-Object {
-  "--secret", "environment-variable=$_,id=$LockboxSecretId,key=$_"
-}
-
-Write-Host "Deploying $CloudFunctionName..." -ForegroundColor Cyan
-
-yc serverless function version create `
-  --function-name=$CloudFunctionName `
-  --runtime=$Runtime `
-  --entrypoint=$EntryPoint `
-  --memory="${Memory}m" `
-  --execution-timeout="${Timeout}s" `
-  --service-account-id=$ServiceAccountId `
-  --folder-id=$FolderId `
-  --source-path=$zipPath `
-  $secretArgs
-
-if ($LASTEXITCODE -eq 0) {
-  Write-Host "deployed $CloudFunctionName" -ForegroundColor Green
-} else {
-  Write-Error "Deployment failed"
-  exit 1
 }

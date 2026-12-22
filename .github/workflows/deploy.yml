@@ -6,25 +6,32 @@ on:
   workflow_dispatch:
     inputs:
       deploy_functions:
-        description: 'Deploy Cloud Functions'
+        description: 'Functions only when checked, static site only when unchecked (main)'
         required: false
-        default: 'false'
+        default: false
         type: boolean
 
 concurrency:
   group: yc-deploy-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   checks:
     uses: ./.github/workflows/verify.yml
+    with:
+      api_url: https://api.mykviz.ru/api
     secrets:
       api_url: ${{ secrets.VITE_API_URL }}
   build-and-deploy:
     needs: [checks, deploy-functions]
-    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.deploy_functions != 'true' }}
+    # A skipped functions job is expected for a manual static-only release.
+    # A failed verification or a failed API deployment must block the site.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.checks.result == 'success' &&
+          ((github.event_name == 'push' && needs.deploy-functions.result == 'success') ||
+           (github.event_name == 'workflow_dispatch' && !inputs.deploy_functions && needs.deploy-functions.result == 'skipped')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       YC_CDN_RESOURCE_ID: ${{ secrets.YC_CDN_RESOURCE_ID }}
       MEDIA_BUCKET: ${{ secrets.S3_BUCKET }}
@@ -62,57 +69,21 @@ jobs:
           echo "AWS_DEFAULT_REGION=ru-central1" >> "$GITHUB_ENV"
           echo "AWS_REGION=ru-central1" >> "$GITHUB_ENV"
 
-      - name: Sync immutable hashed assets to Yandex Object Storage
-        run: |
-          aws --endpoint-url=https://storage.yandexcloud.net s3 sync ./dist/assets s3://${{ secrets.YC_BUCKET }}/assets \
-            --cache-control "public, max-age=31536000, immutable"
-
-      - name: Upload immutable root assets to Yandex Object Storage
-        run: |
-          find ./dist -maxdepth 1 -type f \( \
-            -name "*.js" -o \
-            -name "*.css" -o \
-            -name "*.woff" -o \
-            -name "*.woff2" -o \
-            -name "*.png" -o \
-            -name "*.jpg" -o \
-            -name "*.jpeg" -o \
-            -name "*.svg" -o \
-            -name "*.webp" -o \
-            -name "*.ico" \
-          \) -print0 | while IFS= read -r -d '' file; do
-            aws --endpoint-url=https://storage.yandexcloud.net s3 cp "$file" "s3://${{ secrets.YC_BUCKET }}/$(basename "$file")" \
-              --cache-control "public, max-age=31536000, immutable"
-          done
-
-      - name: Upload HTML and root files to Yandex Object Storage
-        run: |
-          find ./dist -maxdepth 1 -type f ! \( \
-            -name "*.js" -o \
-            -name "*.css" -o \
-            -name "*.woff" -o \
-            -name "*.woff2" -o \
-            -name "*.png" -o \
-            -name "*.jpg" -o \
-            -name "*.jpeg" -o \
-            -name "*.svg" -o \
-            -name "*.webp" -o \
-            -name "*.ico" \
-          \) -print0 | while IFS= read -r -d '' file; do
-            aws --endpoint-url=https://storage.yandexcloud.net s3 cp "$file" "s3://${{ secrets.YC_BUCKET }}/$(basename "$file")" \
-              --cache-control "public, max-age=0, must-revalidate"
-          done
+      - name: Upload hashed assets, revalidated scripts, legal documents and pages
+        env:
+          YC_BUCKET: ${{ secrets.YC_BUCKET }}
+        run: node deploy/static-files.mjs
 
       - name: Apply website configuration
         run: |
           aws --endpoint-url=https://storage.yandexcloud.net s3api put-bucket-website \
-            --bucket ${{ secrets.YC_BUCKET }} \
+            --bucket "$STATIC_BUCKET" \
             --website-configuration file://deploy/yandex-cloud/website-config.json
 
       - name: Apply CORS configuration
         run: |
           aws --endpoint-url=https://storage.yandexcloud.net s3api put-bucket-cors \
-            --bucket ${{ secrets.YC_BUCKET }} \
+            --bucket "$STATIC_BUCKET" \
             --cors-configuration file://deploy/yandex-cloud/cors-config.json
 
       - name: Apply media bucket CORS configuration
@@ -127,8 +98,9 @@ jobs:
             --cors-configuration file://deploy/yandex-cloud/assets-cors-config.json
 
       - name: Install Yandex Cloud CLI
+        if: ${{ env.YC_CDN_RESOURCE_ID != '' }}
         run: |
-          curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i $HOME/yandex-cloud -n
+          curl -fsSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i $HOME/yandex-cloud -n
           echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
 
       - name: Configure yc CLI
@@ -154,21 +126,14 @@ jobs:
         run: |
           yc cdn cache purge --resource-id "$YC_CDN_RESOURCE_ID" --path '/*'
 
-      - name: Verify public SEO endpoints through CDN
-        run: |
-          for attempt in 1 2 3 4 5; do
-            if npm run check:seo -- https://mykviz.ru; then
-              exit 0
-            fi
-            sleep 30
-          done
-          exit 1
+      - name: Verify exact static files and public SEO through CDN
+        run: node scripts/verify-release.mjs
 
   deploy-functions:
     needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 30
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_functions)
 
     steps:
       - name: Checkout repository
@@ -183,7 +148,7 @@ jobs:
 
       - name: Install Yandex Cloud CLI
         run: |
-          curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i $HOME/yandex-cloud -n
+          curl -fsSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i $HOME/yandex-cloud -n
           echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
 
       - name: Configure yc CLI
@@ -203,127 +168,25 @@ jobs:
           name: functions-${{ github.sha }}
           path: yc-functions/dist
 
-      - name: Apply verified additive admin migration
-        run: |
-          node yc-functions/dist/admin-migration/index.cjs --from-yandex --apply
-          node yc-functions/dist/admin-migration/index.cjs --from-yandex --apply --workspace
-          node yc-functions/dist/admin-migration/index.cjs --from-yandex --apply --gallery
-          node yc-functions/dist/admin-migration/index.cjs --from-yandex --apply --editor
-
-      - name: Deploy unified API function
-        working-directory: yc-functions
+      - name: Validate Lockbox, apply migrations and deploy the verified router
         env:
           YC_FOLDER_ID: ${{ secrets.YC_FOLDER_ID }}
-        run: |
-          set -euo pipefail
-          LOCKBOX_SECRET_ID=$(yc lockbox secret list --folder-id "$YC_FOLDER_ID" --format json | jq -r '.[] | select(.name == "potok-secrets") | .id')
-          SA_ID=$(yc iam service-account list --folder-id "$YC_FOLDER_ID" --format json | jq -r '.[] | select(.name == "quizflow-functions") | .id')
-          test -n "$LOCKBOX_SECRET_ID"
-          test -n "$SA_ID"
-
-          ZIP_FILE="/tmp/api-router.zip"
-          rm -f "$ZIP_FILE"
-          (cd dist/api-router && zip -r "$ZIP_FILE" .)
-
-          SECRETS=(
-            PG_HOST PG_PORT PG_DATABASE PG_USER PG_PASSWORD PG_CA_CERT
-            OTP_PEPPER SESSION_PEPPER MFA_ENCRYPTION_KEY
-            YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET
-            POSTBOX_SMTP_USER POSTBOX_SMTP_PASSWORD POSTBOX_FROM_EMAIL POSTBOX_FROM_NAME
-            YC_ACCESS_KEY_ID YC_SECRET_ACCESS_KEY S3_BUCKET
-            YANDEX_MEDIA_PUBLIC_BASE
-            YOOKASSA_SHOP_ID YOOKASSA_SECRET_KEY
-            FRONTEND_URL ALLOWED_ORIGINS
-            BILLING_WEBHOOK_SECRET BILLING_ADMIN_SECRET
-            OPENROUTER_API_KEY AI_PROXY_ALLOWED_MODELS AI_PROXY_DEFAULT_MODEL
-            AI_PROXY_MAX_TOKENS AI_PROXY_MAX_PROMPT_CHARS AI_PROXY_REFERER
-            YC_CATALOG_ID YC_OAUTH_TOKEN
-          )
-
-          # Only names are retained; never write secret payload values into logs or files.
-          AVAILABLE_KEYS=$(yc lockbox payload get --id "$LOCKBOX_SECRET_ID" --format json | jq -r '.entries[].key')
-          for REQUIRED_KEY in PG_HOST PG_DATABASE PG_USER PG_PASSWORD OTP_PEPPER SESSION_PEPPER MFA_ENCRYPTION_KEY FRONTEND_URL ALLOWED_ORIGINS; do
-            if ! grep -Fxq "$REQUIRED_KEY" <<< "$AVAILABLE_KEYS"; then
-              echo "::error::Missing required Lockbox key: $REQUIRED_KEY"
-              exit 1
-            fi
-          done
-          SECRET_FLAGS=()
-          for SECRET_KEY in "${SECRETS[@]}"; do
-            if grep -Fxq "$SECRET_KEY" <<< "$AVAILABLE_KEYS"; then
-              SECRET_FLAGS+=(--secret "environment-variable=$SECRET_KEY,id=$LOCKBOX_SECRET_ID,key=$SECRET_KEY")
-            else
-              echo "Optional configuration absent; using runtime default: $SECRET_KEY"
-            fi
-          done
-
-          yc serverless function version create \
-            --function-name potok-api-quizzes \
-            --runtime nodejs22 \
-            --entrypoint index.handler \
-            --memory 512m \
-            --execution-timeout 60s \
-            --service-account-id "$SA_ID" \
-            --source-path "$ZIP_FILE" \
-            "${SECRET_FLAGS[@]}"
+        run: bash yc-functions/deploy/deploy-functions.sh --migrate
 
       - name: Update API Gateway for unified router
         env:
           YC_FOLDER_ID: ${{ secrets.YC_FOLDER_ID }}
-        run: |
-          set -euo pipefail
-          API_ROUTER_FUNCTION_ID=$(yc serverless function get --name "potok-api-quizzes" --format json | jq -r '.id')
-          SA_ID=$(yc iam service-account list --folder-id "$YC_FOLDER_ID" --format json | jq -r '.[] | select(.name == "quizflow-functions") | .id')
-          test -n "$API_ROUTER_FUNCTION_ID"
-          test -n "$SA_ID"
-
-          cat > /tmp/gateway-spec.yaml << EOF
-          openapi: 3.0.0
-          info:
-            title: Potok API
-            version: 3.0.0
-          x-yc-apigateway:
-            cors:
-              origin:
-                - https://mykviz.ru
-                - https://mykviz.online
-                - http://localhost:5173
-                - http://127.0.0.1:5173
-              methods:
-                - GET
-                - POST
-                - PUT
-                - PATCH
-                - DELETE
-                - OPTIONS
-              allowedHeaders:
-                - content-type
-                - x-request-id
-                - x-admin-secret
-                - x-cron-secret
-              credentials: true
-              maxAge: 86400
-              optionsSuccessStatus: 204
-          paths:
-            /api/{proxy+}:
-              x-yc-apigateway-any-method:
-                parameters:
-                  - in: path
-                    name: proxy
-                    schema:
-                      type: string
-                    required: true
-                x-yc-apigateway-integration:
-                  type: cloud-functions
-                  function_id: $API_ROUTER_FUNCTION_ID
-                  service_account_id: $SA_ID
-          EOF
-
-          if yc serverless api-gateway get --name potok-api --format json > /dev/null 2>&1; then
-            yc serverless api-gateway update --name potok-api --spec /tmp/gateway-spec.yaml
-          else
-            yc serverless api-gateway create --name potok-api --spec /tmp/gateway-spec.yaml --description "QuizFlow22 API Gateway"
-          fi
+        run: bash yc-functions/deploy/deploy-gateway.sh
 
       - name: Verify public gallery API
         run: node scripts/check-public-gallery.mjs
+
+      - name: Deploy read-only public SEO and refresh the existing cleanup function
+        shell: pwsh
+        run: ./deploy/deploy-public-quiz-seo.ps1 -IncludeCleanup
+
+      - name: Verify server-only release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_functions }}
+        run: |
+          npm ci
+          node scripts/verify-release.mjs --server-only

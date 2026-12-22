@@ -57,30 +57,9 @@ if (-not (Test-Path $DistDir)) {
     throw "$DistDir not found. Build step failed."
 }
 
-Write-Host "==> Syncing immutable hashed assets (cache 1y) to s3://$($env:YC_BUCKET)/assets"
-aws --endpoint-url="$env:YC_S3_ENDPOINT" s3 sync "$DistDir/assets" "s3://$env:YC_BUCKET/assets" `
-    --delete `
-    --cache-control "public, max-age=31536000, immutable"
-if ($LASTEXITCODE -ne 0) { throw "aws s3 sync (assets) failed" }
-
-Write-Host "==> Uploading immutable root assets (cache 1y)"
-$immutableRootExtensions = @('.js', '.css', '.woff', '.woff2', '.png', '.jpg', '.jpeg', '.svg', '.webp', '.ico')
-Get-ChildItem -Path $DistDir -File | Where-Object {
-    $immutableRootExtensions -contains $_.Extension.ToLowerInvariant()
-} | ForEach-Object {
-    aws --endpoint-url="$env:YC_S3_ENDPOINT" s3 cp $_.FullName "s3://$env:YC_BUCKET/$($_.Name)" `
-        --cache-control "public, max-age=31536000, immutable"
-    if ($LASTEXITCODE -ne 0) { throw "aws s3 cp (immutable root asset $($_.Name)) failed" }
-}
-
-Write-Host "==> Uploading HTML and root files (no-cache)"
-Get-ChildItem -Path $DistDir -File | Where-Object {
-    -not ($immutableRootExtensions -contains $_.Extension.ToLowerInvariant())
-} | ForEach-Object {
-    aws --endpoint-url="$env:YC_S3_ENDPOINT" s3 cp $_.FullName "s3://$env:YC_BUCKET/$($_.Name)" `
-        --cache-control "public, max-age=0, must-revalidate"
-    if ($LASTEXITCODE -ne 0) { throw "aws s3 cp (root file $($_.Name)) failed" }
-}
+Write-Host "==> Publishing versioned assets, documents and pages"
+node deploy/static-files.mjs
+if ($LASTEXITCODE -ne 0) { throw "Static upload failed" }
 
 Write-Host "==> Applying website configuration"
 aws --endpoint-url="$env:YC_S3_ENDPOINT" s3api put-bucket-website `
@@ -112,6 +91,7 @@ if (-not [string]::IsNullOrEmpty($env:YC_CDN_RESOURCE_ID)) {
     if ($yc) {
         Write-Host "==> Purging Yandex CDN cache for resource $env:YC_CDN_RESOURCE_ID"
         yc cdn cache purge --resource-id "$env:YC_CDN_RESOURCE_ID" --path '/*'
+        if ($LASTEXITCODE -ne 0) { throw "CDN cache purge failed" }
     }
 }
 
