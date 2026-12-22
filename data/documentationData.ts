@@ -9,14 +9,14 @@ export interface DocBlock {
   url?: string;
 }
 
-export interface DocPage {
+interface DocPage {
   id: string;
   title: string;
   description: string;
   blocks: DocBlock[];
 }
 
-export interface DocCategory {
+interface DocCategory {
   id: string;
   title: string;
   pages: DocPage[];

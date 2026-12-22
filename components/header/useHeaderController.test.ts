@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { generateQuizHtmlProgrammatically } from '../../services/quizGenerator';
+import { generateQuizHtml } from '../../services/quizGenerator/lazy';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { useQuizDataStore } from '../../store/useQuizDataStore';
 import { buildScreenQuizMp4Html } from './useHeaderController';
@@ -19,8 +19,8 @@ vi.mock('../../src/router/useAppNavigation', () => ({
   }),
 }));
 
-vi.mock('../../services/quizGenerator', () => ({
-  generateQuizHtmlProgrammatically: vi.fn(() => '<html>preview</html>'),
+vi.mock('../../services/quizGenerator/lazy', () => ({
+  generateQuizHtml: vi.fn(() => '<html>preview</html>'),
 }));
 
 vi.mock('../../services/screenQuizVideoExport', () => ({
@@ -50,21 +50,20 @@ vi.mock('../../store/useQuizDataStore', () => ({
 }));
 
 describe('buildScreenQuizMp4Html', () => {
-  it('uses preview HTML so the captured blob can run through the external template runner', () => {
-    const html = buildScreenQuizMp4Html();
+  it('uses preview HTML so the captured blob can run through the external template runner', async () => {
+    const html = await buildScreenQuizMp4Html();
 
     expect(html).toBe('<html>preview</html>');
     expect(useCanvasStore.getState).toHaveBeenCalledOnce();
     expect(useQuizDataStore.getState).toHaveBeenCalledOnce();
-    expect(generateQuizHtmlProgrammatically).toHaveBeenCalledWith(
-      [{ id: 'q1', type: 'questionNode', data: { question: 'Q' } }],
-      [],
-      { enabled: false, duration: 0, onTimeoutNodeId: null },
-      { screenQuiz: { timerSeconds: 5 } },
-      'quiz-1',
-      'screenQuiz',
-      'Screen quiz',
-      { preview: true },
-    );
+    expect(generateQuizHtml).toHaveBeenCalledWith({
+      nodes: [{ id: 'q1', type: 'questionNode', data: { question: 'Q' } }],
+      edges: [],
+      globalTimer: { enabled: false, duration: 0, onTimeoutNodeId: null },
+      designSettings: { screenQuiz: { timerSeconds: 5 } },
+      quizId: null,
+      templateId: 'screenQuiz',
+      currentQuizName: 'Screen quiz',
+    }, { preview: true });
   });
 });

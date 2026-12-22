@@ -7,11 +7,8 @@ import {
 } from 'react';
 import toast from 'react-hot-toast';
 import { useAppNavigation } from '../../src/router/useAppNavigation';
-import { generateQuizHtmlProgrammatically } from '../../services/quizGenerator';
-import {
-  estimateScreenQuizVideoDurationMs,
-  exportScreenQuizToMp4,
-} from '../../services/screenQuizVideoExport';
+import { generateQuizHtml } from '../../services/quizGenerator/lazy';
+import { estimateScreenQuizVideoDurationMs, exportScreenQuizToMp4 } from '../../services/screenQuizVideoExport';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { buildCurrentQuizData, useQuizDataStore } from '../../store/useQuizDataStore';
 import type { QuizVisibility } from '../../types';
@@ -34,20 +31,22 @@ interface UseHeaderControllerOptions {
   setEdges: ReturnType<typeof useCanvasStore.getState>['setEdges'];
 }
 
-export function buildScreenQuizMp4Html(): string {
+function buildQuizHtml(preview: boolean) {
   const canvas = useCanvasStore.getState();
   const quiz = useQuizDataStore.getState();
+  return generateQuizHtml({
+    nodes: canvas.nodes,
+    edges: canvas.edges,
+    globalTimer: quiz.globalTimer,
+    designSettings: quiz.designSettings as unknown as Record<string, unknown>,
+    quizId: preview ? null : quiz.currentQuizId,
+    templateId: quiz.templateId,
+    currentQuizName: quiz.currentQuizName,
+  }, { preview });
+}
 
-  return generateQuizHtmlProgrammatically(
-    canvas.nodes,
-    canvas.edges,
-    quiz.globalTimer,
-    quiz.designSettings,
-    quiz.currentQuizId,
-    quiz.templateId,
-    quiz.currentQuizName,
-    { preview: true },
-  );
+export function buildScreenQuizMp4Html() {
+  return buildQuizHtml(true);
 }
 
 export function useHeaderController({
@@ -75,26 +74,19 @@ export function useHeaderController({
     setCanvasLoading(isPending);
   }, [isPending, setCanvasLoading]);
 
-  const buildQuizHtml = (preview: boolean) => {
-    const canvas = useCanvasStore.getState();
-    const quiz = useQuizDataStore.getState();
-    return generateQuizHtmlProgrammatically(
-      canvas.nodes,
-      canvas.edges,
-      quiz.globalTimer,
-      quiz.designSettings,
-      quiz.currentQuizId,
-      quiz.templateId,
-      quiz.currentQuizName,
-      preview ? { preview: true } : undefined,
-    );
-  };
-
-  const generateHtml = (preview: boolean) => {
-    const html = buildQuizHtml(preview);
-    setGeneratedHtml(html);
-    if (preview) setIsPreviewModalOpen(true);
-    else setIsHtmlModalOpen(true);
+  const generation = useRef(0);
+  const generateHtml = async (preview: boolean) => {
+    const request = ++generation.current;
+    const editor = useQuizDataStore.getState().editorKey;
+    try {
+      const html = await buildQuizHtml(preview);
+      if (request !== generation.current || editor !== useQuizDataStore.getState().editorKey) return;
+      setGeneratedHtml(html);
+      if (preview) setIsPreviewModalOpen(true);
+      else setIsHtmlModalOpen(true);
+    } catch {
+      toast.error('Не удалось загрузить шаблон. Проверьте подключение и повторите.');
+    }
   };
 
   const handleExportJson = () => {
@@ -113,13 +105,11 @@ export function useHeaderController({
       return;
     }
 
-    const html = buildScreenQuizMp4Html();
-    const durationMs = estimateScreenQuizVideoDurationMs(canvas.nodes, quiz.designSettings);
-    const toastId = toast.loading('Готовлю MP4: выберите открывшееся окно в диалоге захвата экрана.');
-
+    const toastId = toast.loading('Готовлю MP4. Продолжите в окне викторины.');
     try {
+      const durationMs = estimateScreenQuizVideoDurationMs(canvas.nodes, quiz.designSettings);
       await exportScreenQuizToMp4({
-        htmlContent: html,
+        htmlContent: buildScreenQuizMp4Html,
         fileName: quiz.currentQuizName || currentQuizName,
         durationMs,
       });

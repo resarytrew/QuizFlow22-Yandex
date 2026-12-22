@@ -19,20 +19,14 @@ const UTILITY_NODE_TYPES = new Set([
   'achievementNode',
 ]);
 
-const MP4_MIME_TYPES = [
-  'video/mp4;codecs=avc1.42E01E',
-  'video/mp4;codecs=h264',
-  'video/mp4',
-];
-
 const VIDEO_FRAME_RATE = 30;
 const VIDEO_BITRATE = 7_500_000;
 const AUDIO_BITRATE = 160_000;
 
-type MediabunnyModule = typeof import('mediabunny');
+type MediabunnyModule = typeof import('./videoEncoder');
 
-export interface ScreenQuizVideoExportOptions {
-  readonly htmlContent: string;
+interface ScreenQuizVideoExportOptions {
+  readonly htmlContent: string | (() => Promise<string>);
   readonly fileName: string;
   readonly durationMs: number;
   readonly width?: number;
@@ -48,14 +42,6 @@ export function sanitizeVideoFileName(value: string): string {
     .slice(0, 80);
 
   return normalized || 'screen-quiz';
-}
-
-export function pickSupportedMp4MimeType(): string | null {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
-    return null;
-  }
-
-  return MP4_MIME_TYPES.find((mimeType) => MediaRecorder.isTypeSupported(mimeType)) || null;
 }
 
 export async function canEncodeSeekableMp4(width = 1280, height = 720): Promise<boolean> {
@@ -109,42 +95,51 @@ export async function exportScreenQuizToMp4({
     throw new Error('Браузер не поддерживает захват окна для экспорта видео.');
   }
 
-  if (!(await canEncodeSeekableMp4(width, height))) {
-    throw new Error('Браузер не поддерживает совместимую MP4-запись H.264 через WebCodecs. Откройте редактор в последнем Chrome или Edge.');
-  }
-
+  // Opening the popup must stay synchronous with the editor click.
   const blobUrls: string[] = [];
   const hintUrl = createHtmlBlobUrl(buildCaptureHintHtml(width, height));
   blobUrls.push(hintUrl);
   const popup = window.open(
     hintUrl,
-    'screen-quiz-mp4-export',
+    '_blank',
     `popup=yes,width=${width},height=${height},left=120,top=80`,
   );
 
   if (!popup) {
+    URL.revokeObjectURL(hintUrl);
     throw new Error('Браузер заблокировал окно экспорта. Разрешите всплывающие окна и повторите экспорт.');
   }
 
   let stream: MediaStream | null = null;
   try {
-    await waitForPopupLoad(popup);
-    popup.focus();
-
-    stream = await navigator.mediaDevices.getDisplayMedia(
-      buildScreenQuizDisplayMediaOptions(width, height),
-    );
-
-    const quizBlobUrl = createHtmlBlobUrl(resolveScreenQuizCaptureAssetUrls(htmlContent));
-    const quizUrl = `${quizBlobUrl}#screen-quiz-recording`;
+    const [html, supported] = await Promise.all([
+      typeof htmlContent === 'string' ? htmlContent : htmlContent(),
+      canEncodeSeekableMp4(width, height),
+    ]);
+    if (!supported) {
+      throw new Error('Браузер не поддерживает совместимую MP4-запись H.264 через WebCodecs. Откройте редактор в последнем Chrome или Edge.');
+    }
+    if (popup.closed) throw new Error('Окно экспорта закрыто.');
+    const quizBlobUrl = createHtmlBlobUrl(resolveScreenQuizCaptureAssetUrls(html));
+    const quizUrl = `${quizBlobUrl}#screen-quiz-recording-select`;
     blobUrls.push(quizBlobUrl);
     popup.location.replace(quizUrl);
     popup.focus();
-    await waitForPopupLoad(popup);
-    await waitForScreenQuizPlaybackStart(popup);
+    const capture = await selectCaptureWindow(popup, width, height);
+    stream = capture;
+    const recordingDocument = popup.document;
+    const checkCapture = () => {
+      if (!isCaptureWindowOpen(popup, recordingDocument)) throw new Error('Окно экспорта закрыто.');
+      if (!capture.getVideoTracks().some(track => track.readyState === 'live')) {
+        throw new Error('Захват окна остановлен. Экспорт видео отменён.');
+      }
+    };
+    await waitForScreenQuizPlaybackStart(recordingDocument, checkCapture);
     await wait(150);
 
-    const blob = await recordSeekableMp4(stream, durationMs, width, height);
+    checkCapture();
+    const blob = await recordSeekableMp4(stream, durationMs, width, height, checkCapture);
+    checkCapture();
     downloadBlob(blob, `${sanitizeVideoFileName(fileName)}.mp4`);
   } finally {
     stream?.getTracks().forEach((track) => track.stop());
@@ -153,8 +148,9 @@ export async function exportScreenQuizToMp4({
   }
 }
 
-export function buildScreenQuizDisplayMediaOptions(width: number, height: number): DisplayMediaStreamOptions {
+export function buildScreenQuizDisplayMediaOptions(width: number, height: number): DisplayMediaStreamOptions & { preferCurrentTab: boolean } {
   return {
+    preferCurrentTab: true,
     video: {
       width: { ideal: width },
       height: { ideal: height },
@@ -173,12 +169,8 @@ async function recordSeekableMp4(
   durationMs: number,
   width: number,
   height: number,
+  checkCapture: () => void,
 ): Promise<Blob> {
-  const videoTrack = stream.getVideoTracks()[0];
-  if (!videoTrack) {
-    throw new Error('В выбранном окне нет видеопотока для MP4-экспорта.');
-  }
-
   const {
     BufferTarget,
     CanvasSource,
@@ -193,14 +185,12 @@ async function recordSeekableMp4(
     format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
     target,
   });
-  const captureVideo = await createCaptureVideoElement(stream);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) {
-    cleanupCaptureVideo(captureVideo);
-    throw new Error('Canvas is unavailable for MP4 export.');
+    throw new Error('Не удалось подготовить кадры для экспорта MP4.');
   }
 
   const source = new CanvasSource(canvas, {
@@ -233,18 +223,24 @@ async function recordSeekableMp4(
     }
   }
 
+  checkCapture();
+  const captureVideo = await createCaptureVideoElement(stream, checkCapture);
   try {
     await output.start();
     await addCanvasFrames({
       source,
-      stream,
+      checkCapture,
       video: captureVideo,
       context,
       width,
       height,
       durationMs,
     });
+    checkCapture();
     await output.finalize();
+  } catch (error) {
+    if (output.state === 'started') await output.cancel();
+    throw error;
   } finally {
     cleanupCaptureVideo(captureVideo);
   }
@@ -258,7 +254,7 @@ async function recordSeekableMp4(
 
 async function addCanvasFrames({
   source,
-  stream,
+  checkCapture,
   video,
   context,
   width,
@@ -266,7 +262,7 @@ async function addCanvasFrames({
   durationMs,
 }: {
   source: InstanceType<MediabunnyModule['CanvasSource']>;
-  stream: MediaStream;
+  checkCapture: () => void;
   video: HTMLVideoElement;
   context: CanvasRenderingContext2D;
   width: number;
@@ -278,12 +274,11 @@ async function addCanvasFrames({
   const startTime = performance.now();
 
   for (let frameIndex = 0; frameIndex < totalFrames; frameIndex += 1) {
-    if (stream.getVideoTracks().every((track) => track.readyState === 'ended')) break;
-
     const targetTime = startTime + frameIndex * frameDurationSeconds * 1000;
     const delay = targetTime - performance.now();
     if (delay > 0) await wait(delay);
 
+    checkCapture();
     drawVideoContain(context, video, width, height);
     await source.add(
       frameIndex * frameDurationSeconds,
@@ -293,7 +288,7 @@ async function addCanvasFrames({
   }
 }
 
-async function createCaptureVideoElement(stream: MediaStream): Promise<HTMLVideoElement> {
+async function createCaptureVideoElement(stream: MediaStream, checkCapture: () => void): Promise<HTMLVideoElement> {
   const video = document.createElement('video');
   video.muted = true;
   video.autoplay = true;
@@ -308,47 +303,35 @@ async function createCaptureVideoElement(stream: MediaStream): Promise<HTMLVideo
   video.style.pointerEvents = 'none';
   document.body.appendChild(video);
 
-  await waitForVideoMetadata(video);
-  await video.play();
-  return video;
+  let timer = 0;
+  try {
+    // A revoked or muted track can leave play() pending without a media error.
+    const deadline = performance.now() + 5000;
+    const interrupted = new Promise<never>((_, reject) => {
+      timer = window.setInterval(() => {
+        try {
+          checkCapture();
+          if (performance.now() >= deadline) reject(new Error('Не удалось дождаться видеопотока из окна.'));
+        } catch (error) {
+          reject(error);
+        }
+      }, 100);
+    });
+    await Promise.race([video.play(), interrupted]);
+    checkCapture();
+    return video;
+  } catch (error) {
+    cleanupCaptureVideo(video);
+    throw error;
+  } finally {
+    window.clearInterval(timer);
+  }
 }
 
 function cleanupCaptureVideo(video: HTMLVideoElement): void {
   video.pause();
   video.srcObject = null;
   video.remove();
-}
-
-function waitForVideoMetadata(video: HTMLVideoElement): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-      resolve();
-      return;
-    }
-
-    let timeoutId = 0;
-    const cleanup = () => {
-      window.clearTimeout(timeoutId);
-      video.removeEventListener('loadedmetadata', handleLoaded);
-      video.removeEventListener('error', handleError);
-    };
-    const handleLoaded = () => {
-      cleanup();
-      resolve();
-    };
-    const handleError = () => {
-      cleanup();
-      reject(new Error('Unable to read the captured video stream.'));
-    };
-
-    timeoutId = window.setTimeout(() => {
-      cleanup();
-      reject(new Error('Timed out while preparing the captured video stream.'));
-    }, 5000);
-
-    video.addEventListener('loadedmetadata', handleLoaded, { once: true });
-    video.addEventListener('error', handleError, { once: true });
-  });
 }
 
 function drawVideoContain(
@@ -371,7 +354,7 @@ function drawVideoContain(
 }
 
 function loadMediabunny(): Promise<MediabunnyModule> {
-  return import('mediabunny');
+  return import('./videoEncoder');
 }
 
 export function buildCaptureHintHtml(width: number, height: number): string {
@@ -392,8 +375,8 @@ export function buildCaptureHintHtml(width: number, height: number): string {
 </head>
 <body>
   <main>
-    <h1>Выберите это окно</h1>
-    <p>В системном окне захвата выберите окно с этой надписью. Затем в этом же окне нажмите «Начать запись», чтобы браузер разрешил звук и запустил экранную викторину.</p>
+    <h1>Готовим викторину</h1>
+    <p>Дождитесь кнопки «Выбрать окно». Запись начнётся только после вашего подтверждения.</p>
     <div class="frame">Окно экспорта ${width}x${height}</div>
   </main>
 </body>
@@ -405,7 +388,7 @@ export function resolveScreenQuizCaptureAssetUrls(
   origin = window.location.origin,
 ): string {
   return html.replace(
-    /(<script\b[^>]*\bsrc=["'])\/(assets\/__(?:quiz_template_runner|quiz_engine)\.js)(["'][^>]*>\s*<\/script>)/gi,
+    /(<script\b[^>]*\bsrc=["'])\/(assets\/__(?:quiz_template_runner(?:_screenQuiz)?|quiz_engine)(?:-[a-f0-9]{16})?\.js)(["'][^>]*>\s*<\/script>)/gi,
     (_match, before: string, path: string, after: string) => `${before}${new URL(`/${path}`, origin).href}${after}`,
   );
 }
@@ -419,49 +402,70 @@ function createHtmlBlobUrl(html: string): string {
   return URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
 }
 
-function waitForPopupLoad(popup: Window): Promise<void> {
-  return new Promise((resolve) => {
-    if (popup.closed) {
-      resolve();
-      return;
-    }
-
-    try {
-      if (popup.document.readyState === 'complete') {
-        resolve();
-        return;
-      }
-    } catch {
-      resolve();
-      return;
-    }
-
-    const timeoutId = window.setTimeout(resolve, 1500);
-    popup.addEventListener('load', () => {
-      window.clearTimeout(timeoutId);
-      resolve();
-    }, { once: true });
-  });
+function isCaptureWindowOpen(popup: Window, expected: Document): boolean {
+  try {
+    return !popup.closed && popup.document === expected;
+  } catch {
+    // Navigating away must cancel recording, even for a cross-origin destination.
+    return false;
+  }
 }
 
-async function waitForScreenQuizPlaybackStart(popup: Window): Promise<void> {
-  const deadline = performance.now() + 5000;
+async function selectCaptureWindow(popup: Window, width: number, height: number): Promise<MediaStream> {
+  const deadline = performance.now() + 15000;
+  while (!popup.closed && performance.now() < deadline) {
+    const button = popup.document.querySelector<HTMLButtonElement>('.sq-recording-start[data-capture]');
+    if (!button) {
+      await wait(80);
+      continue;
+    }
+    // Opening a popup consumes activation. The new document requests its
+    // stream on a separate click and stays loaded until recording finishes.
+    return new Promise((resolve, reject) => {
+      const watch = window.setInterval(() => {
+        if (!isCaptureWindowOpen(popup, button.ownerDocument) || !button.isConnected) {
+          window.clearInterval(watch);
+          reject(new Error('Окно экспорта закрыто.'));
+        }
+      }, 250);
+      button.disabled = false;
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const stream = await popup.navigator.mediaDevices.getDisplayMedia(
+            buildScreenQuizDisplayMediaOptions(width, height),
+          );
+          if (!isCaptureWindowOpen(popup, button.ownerDocument) || !button.isConnected) {
+            stream.getTracks().forEach(track => track.stop());
+            reject(new Error('Окно экспорта закрыто.'));
+            return;
+          }
+          button.removeAttribute('data-capture');
+          button.textContent = 'Начать запись';
+          button.disabled = false;
+          const description = popup.document.querySelector('.sq-recording-gate .sq-desc');
+          if (description) description.textContent = 'Окно выбрано. Нажмите «Начать запись», чтобы запустить викторину.';
+          button.focus();
+          resolve(stream);
+        } catch {
+          reject(new Error('Не удалось начать захват. Разрешите запись окна в браузере и повторите экспорт.'));
+        } finally {
+          window.clearInterval(watch);
+        }
+      }, { once: true });
+    });
+  }
+  throw new Error(popup.closed ? 'Окно экспорта закрыто.' : 'Не удалось загрузить экранную викторину.');
+}
 
+async function waitForScreenQuizPlaybackStart(quiz: Document, checkCapture: () => void): Promise<void> {
+  const deadline = performance.now() + 120000;
   while (performance.now() < deadline) {
-    if (popup.closed) {
-      throw new Error('Окно экспорта было закрыто до запуска экранной викторины.');
-    }
-
-    try {
-      if (hasScreenQuizPlaybackStarted(popup.document)) return;
-    } catch {
-      return;
-    }
-
+    checkCapture();
+    if (hasScreenQuizPlaybackStarted(quiz)) return;
     await wait(80);
   }
-
-  throw new Error('Не удалось запустить экранную викторину в окне экспорта. Обновите страницу и попробуйте снова.');
+  throw new Error('Время ожидания начала записи истекло. Повторите экспорт.');
 }
 
 function downloadBlob(blob: Blob, fileName: string): void {
