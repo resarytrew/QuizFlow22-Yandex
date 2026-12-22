@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify";
 import { ALLOWED_HTML_TAGS, ALLOWED_HTML_ATTRS } from "./constants";
 import { getState } from "./state";
 
@@ -66,28 +67,11 @@ export function safeCssUrl(input: unknown, base?: string): string | null {
 // ===== HTML SANITIZATION =====
 
 export function sanitizeHtml(html: string): string {
-  const dp = typeof window !== "undefined"
-    ? (window as Window & { DOMPurify?: { sanitize: (html: string, options: Record<string, unknown>) => string } }).DOMPurify
-    : null;
-
-  if (dp && typeof dp.sanitize === "function") {
-    return dp.sanitize(html, {
-      ALLOWED_TAGS: [...ALLOWED_HTML_TAGS],
-      ALLOWED_ATTR: [...ALLOWED_HTML_ATTRS],
-      ALLOW_DATA_ATTR: false,
-    });
-  }
-
-  // Fallback — allow only markdown-generated tags, escape everything else.
-  const escaped = escapeHtml(html);
-  return escaped
-    .replace(/&lt;(\/)?(strong|em|ul|li|br)&gt;/gi, "<$1$2>")
-    .replace(/&lt;a\s+href=&quot;([^&]*)&quot;&gt;/gi, (_match, href) => {
-      const safeUrl = sanitizeAssetUrl(href);
-      if (!safeUrl) return escapeHtml(_match);
-      return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener">`;
-    })
-    .replace(/&lt;\/a&gt;/gi, "</a>");
+  return DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [...ALLOWED_HTML_TAGS],
+    ALLOWED_ATTR: [...ALLOWED_HTML_ATTRS],
+    ALLOW_DATA_ATTR: false,
+  });
 }
 
 // ===== MARKDOWN-ISH PARSER =====
@@ -101,7 +85,7 @@ export function parseText(raw: unknown): string {
   text = text.replace(/\{\{(.*?)\}\}/g, (_match, key: string) => {
     const k = key.trim();
     if (k === "score") return escapeHtml(state.score);
-    const v = state.variables[k];
+    const v = Object.prototype.hasOwnProperty.call(state.variables, k) ? state.variables[k] : undefined;
     return v !== undefined ? escapeHtml(v) : `{{${k}}}`;
   });
 
@@ -115,8 +99,8 @@ export function parseText(raw: unknown): string {
     /\[([^\]]+)\]\(([^)]+)\)/g,
     (_m, label: string, url: string) => {
       const safeUrl = sanitizeAssetUrl(url);
-      if (!safeUrl) return escapeHtml(label);
-      return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener">${escapeHtml(label)}</a>`;
+      if (!/^https?:/i.test(safeUrl)) return escapeHtml(label);
+      return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
     },
   );
 

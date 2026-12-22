@@ -1,3 +1,4 @@
+import { PLANS } from '../../yc-functions/_shared/plans';
 // components/billing/featureLabels.ts
 // Маппинг plan.features (jsonb) → человекочитаемые строки + константа FREE_PLAN.
 // FREE_PLAN не хранится в public.plans, поэтому собирается на клиенте из FREE_ENTITLEMENT.
@@ -71,7 +72,7 @@ export function formatYearlyMonthlyEquivalent(yearlyKopecks: number): string {
 
 // ---------- FREE ----------
 
-export const FREE_PLAN: DerivedPlan = {
+const FREE_PLAN: DerivedPlan = {
   id: 'free',
   name: 'Бесплатно',
   tagline: 'Чтобы попробовать и собрать первый квиз',
@@ -80,17 +81,17 @@ export const FREE_PLAN: DerivedPlan = {
   price_kopecks: 0,
   tier: 'free',
   features: {
-    max_quizzes: 3,
-    ai_tier: 'basic',
+    max_quizzes: PLANS.free.quizzes,
+    ai_tier: PLANS.free.aiTier,
     hide_branding: false,
     premium_templates: false,
     unlimited_logic: false,
   },
   derived: [
-    { key: 'max_quizzes', label: 'Можно создать до 3 квизов', enabled: true },
+    { key: 'max_quizzes', label: `Можно создать до ${PLANS.free.quizzes} квизов`, enabled: true },
     { key: 'unlimited_logic', label: 'Основные вопросы и простые переходы между экранами', enabled: true },
     { key: 'premium_templates', label: 'Базовые шаблоны оформления', enabled: true },
-    { key: 'ai_tier', label: 'Помощник для первых идей и черновиков', enabled: true },
+    { key: 'ai_tier', label: `Помощник ИИ, ${PLANS.free.dailyAI} запросов в сутки (UTC)`, enabled: true },
     { key: 'hide_branding', label: 'В опубликованном квизе остаётся подпись сервиса', enabled: true },
   ],
 };
@@ -120,8 +121,8 @@ function deriveProFeatures(plan: Plan): DerivedFeature[] {
       label: aiTier === 'premium'
         ? 'Расширенная помощь с идеями, вопросами и текстами'
         : aiTier === 'advanced'
-          ? 'Помощь с идеями, вопросами и текстами'
-          : 'Помощник для первых идей и черновиков',
+          ? `Помощник ИИ, ${PLANS.pro.dailyAI} запросов в сутки (UTC)`
+          : `Помощник ИИ, ${PLANS.free.dailyAI} запросов в сутки (UTC)`,
       enabled: aiTier !== 'basic',
     },
     { key: 'hide_branding', label: 'Публикуйте квизы без подписи сервиса', enabled: Boolean(f.hide_branding) },
@@ -168,8 +169,8 @@ export const HARDCODED_PRO_PLANS: Plan[] = [
     currency: 'RUB',
     sort_order: 1,
     features: {
-      max_quizzes: null,
-      ai_tier: 'advanced',
+      max_quizzes: PLANS.pro.quizzes,
+      ai_tier: PLANS.pro.aiTier,
       hide_branding: true,
       premium_templates: true,
       unlimited_logic: true,
@@ -183,8 +184,8 @@ export const HARDCODED_PRO_PLANS: Plan[] = [
     currency: 'RUB',
     sort_order: 2,
     features: {
-      max_quizzes: null,
-      ai_tier: 'premium',
+      max_quizzes: PLANS.pro.quizzes,
+      ai_tier: PLANS.pro.aiTier,
       hide_branding: true,
       premium_templates: true,
       unlimited_logic: true,

@@ -19,20 +19,9 @@ declare module "clsx" {
   export default clsx;
 }
 
-// canvas-confetti has no published type definitions. Declare the call signature
-// we actually use.
-declare module "canvas-confetti" {
-  type Options = Record<string, unknown>;
-  interface ConfettiFn {
-    (options?: Options): Promise<unknown>;
-    create(
-      origin?: { x?: number; y?: number },
-      options?: Options,
-    ): ConfettiFn;
-  }
-  const confetti: ConfettiFn;
-  export default confetti;
-}
+// URLs in production are injected by vite-plugin-quiz-engine.
+declare const __QUIZ_ENGINE_URL__: string;
+declare const __QUIZ_RUNNER_URLS__: Record<string, string>;
 
 // dagre has no published type definitions. Declare the symbols actually used.
 declare module "dagre" {

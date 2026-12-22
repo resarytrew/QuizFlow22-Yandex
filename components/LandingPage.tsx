@@ -20,13 +20,14 @@ import type { PublicQuiz } from "../types.ts";
 import { useAuthStore } from "../store/useAuthStore.ts";
 import "reactflow/dist/style.css";
 
-export const LANDING_NAV_ITEMS = [
-  { label: "Лучшие квизы", target: "templates" },
-  { label: "Возможности", target: "features" },
-  { label: "Лаборатория", target: "scenario-lab" },
-  { label: "Об авторе", target: "author" },
-  { label: "Тарифы", target: "pricing" },
-] as const;
+import {
+  formatFeaturedQuizDate,
+  fallbackCover,
+  getFeaturedQuizCover,
+  getFeaturedQuizDescription,
+  getFeaturedPlayablePreview,
+  requiresAuthForFullQuiz,
+} from "./landing/featured";
 
 const useInView = (threshold = 0.2) => {
   const ref = useRef<HTMLDivElement>(null);
@@ -148,182 +149,8 @@ const Label: React.FC<React.PropsWithChildren<{ className?: string }>> = ({
 // ============================================
 // FEATURES — Карточки со "связями"
 // ============================================
-export function getFeaturedQuizDescription(quiz: PublicQuiz): string {
-  const directDescription = quiz.quiz_data?.description?.trim();
-  if (directDescription) return directDescription;
-
-  const passportDescription =
-    quiz.quiz_data?.passport?.scenarioDescription?.trim();
-  if (passportDescription) return passportDescription;
-
-  const nodes = quiz.quiz_data?.nodes ?? [];
-  for (const node of nodes) {
-    const data = node?.data;
-    const fields = data as Record<string, unknown>;
-    for (const value of [fields.description, fields.question, fields.message]) {
-      if (typeof value === "string" && value.trim().length > 0) {
-        return value.trim();
-      }
-    }
-  }
-
-  return "";
-}
-
-const FEATURED_FALLBACK_COVERS = [
-  "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?q=80&w=900&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?q=80&w=900&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1539650116574-75c0c6d73f6e?q=80&w=900&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1516026672322-bc52d61a55d5?q=80&w=900&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=900&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1469474968028-56623f02e42e?q=80&w=900&auto=format&fit=crop",
-];
-
-export function getFeaturedQuizCover(quiz: PublicQuiz, index = 0): string {
-  const customCover = quiz.quiz_data?.cover_image_url?.trim();
-  if (customCover) return customCover;
-
-  for (const node of quiz.quiz_data?.nodes ?? []) {
-    const image =
-      node?.data?.imageUrl?.trim() || node?.data?.backgroundImageUrl?.trim();
-    if (image) return image;
-  }
-
-  return FEATURED_FALLBACK_COVERS[index % FEATURED_FALLBACK_COVERS.length];
-}
-
-export function formatFeaturedQuizDate(date: string): string {
-  if (!date) return "";
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "numeric",
-    month: "long",
-  }).format(new Date(date));
-}
-
-const FEATURED_NODE_TYPE_LABELS: Record<string, string> = {
-  startNode: "Старт",
-  questionNode: "Вопрос",
-  multipleChoiceNode: "Множественный выбор",
-  resultNode: "Финал",
-  infoNode: "История",
-  conditionNode: "Условие",
-  scoreNode: "Очки",
-  variableNode: "Переменная",
-  formulaNode: "Формула",
-  goToNode: "Переход",
-  timerNode: "Таймер",
-  collectInfoNode: "Сбор данных",
-  feedbackNode: "Обратная связь",
-  timelineNode: "Хронология",
-  matchingNode: "Сопоставление",
-  textInputNode: "Ввод текста",
-  achievementNode: "Достижение",
-  allocatorNode: "Распределение",
-  progressionNode: "Прогресс",
-  dialogueNode: "Диалог",
-};
-
-export interface FeaturedPreviewNode {
-  id: string;
-  type: string;
-  typeLabel: string;
-  title: string;
-  excerpt: string;
-}
-
-export function getFeaturedPlayablePreview(quiz: PublicQuiz, limit = 10) {
-  const allNodes = quiz.quiz_data?.nodes ?? [];
-  const allEdges = quiz.quiz_data?.edges ?? [];
-  if (allNodes.length <= limit) {
-    return { nodes: allNodes, edges: allEdges };
-  }
-
-  const nodeById = new Map(allNodes.map((node) => [String(node.id), node]));
-  const outgoing = new Map<string, typeof allEdges>();
-  for (const edge of allEdges) {
-    const source = String(edge.source);
-    outgoing.set(source, [...(outgoing.get(source) ?? []), edge]);
-  }
-
-  const startNode =
-    allNodes.find((node) => node.type === "startNode") ?? allNodes[0];
-  const queue = startNode ? [String(startNode.id)] : [];
-  const selectedIds: string[] = [];
-  const visited = new Set<string>();
-
-  while (queue.length > 0 && selectedIds.length < limit) {
-    const id = queue.shift()!;
-    if (visited.has(id) || !nodeById.has(id)) continue;
-    visited.add(id);
-    selectedIds.push(id);
-    for (const edge of outgoing.get(id) ?? []) {
-      queue.push(String(edge.target));
-    }
-  }
-
-  for (const node of allNodes) {
-    if (selectedIds.length >= limit) break;
-    const id = String(node.id);
-    if (!visited.has(id)) {
-      visited.add(id);
-      selectedIds.push(id);
-    }
-  }
-
-  const selectedSet = new Set(selectedIds);
-  return {
-    nodes: selectedIds.map((id) => nodeById.get(id)),
-    edges: allEdges.filter(
-      (edge) =>
-        selectedSet.has(String(edge.source)) &&
-        selectedSet.has(String(edge.target)),
-    ),
-  };
-}
-
-function cleanPreviewText(value: unknown): string {
-  if (typeof value !== "string") return "";
-  return value
-    .replace(/[*_#>`~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export function getFeaturedPreviewNodes(
-  quiz: PublicQuiz,
-  limit = 10,
-): FeaturedPreviewNode[] {
-  return (quiz.quiz_data?.nodes ?? []).slice(0, limit).map((node, index) => {
-    const data = (node?.data ?? {}) as Record<string, unknown>;
-    const title =
-      cleanPreviewText(
-        data.title || data.label || data.question || data.characterName,
-      ) || `Этап ${index + 1}`;
-    const excerpt = cleanPreviewText(
-      data.description ||
-        data.question ||
-        data.dialogueText ||
-        data.message ||
-        data.buttonText,
-    );
-
-    const type = String(node?.type ?? "infoNode");
-    return {
-      id: String(node?.id ?? index),
-      type,
-      typeLabel: FEATURED_NODE_TYPE_LABELS[type] || "Этап",
-      title,
-      excerpt: excerpt === title ? "" : excerpt,
-    };
-  });
-}
-
 interface TemplateGalleryProps {
   onRequireAuthForQuiz: (quizId: string) => void;
-}
-
-export function requiresAuthForFullQuiz(isAuthenticated: boolean): boolean {
-  return !isAuthenticated;
 }
 
 const TemplateGallery = ({ onRequireAuthForQuiz }: TemplateGalleryProps) => {
@@ -343,7 +170,7 @@ const TemplateGallery = ({ onRequireAuthForQuiz }: TemplateGalleryProps) => {
 
     const loadFeaturedQuizzes = async () => {
       try {
-        const data = await api.listPublicQuizzes();
+        const { items: data } = await api.publicQuizPage({ featured: true, limit: 8 });
         if (isMounted) {
           setFeaturedQuizzes(
             data.filter((quiz) => quiz.is_favorite).slice(0, 8) as PublicQuiz[],
@@ -386,7 +213,7 @@ const TemplateGallery = ({ onRequireAuthForQuiz }: TemplateGalleryProps) => {
     setPlayablePreviewHtml(null);
     const buildPreview = async () => {
       if (previewQuiz.is_summary) {
-        const full = await api.getQuiz(previewQuiz.id);
+        const full = await api.getQuiz(previewQuiz.id, 'player');
         if (!cancelled)
           setPreviewQuiz({
             ...previewQuiz,
@@ -395,10 +222,10 @@ const TemplateGallery = ({ onRequireAuthForQuiz }: TemplateGalleryProps) => {
           });
         return;
       }
-      const { generateQuizHtml } = await import("../services/quizGenerator");
+      const { generateQuizHtml } = await import("../services/quizGenerator/lazy");
       if (cancelled) return;
       const preview = getFeaturedPlayablePreview(previewQuiz);
-      const html = generateQuizHtml(
+      const html = await generateQuizHtml(
         {
           nodes: preview.nodes,
           edges: preview.edges,
@@ -530,6 +357,10 @@ const TemplateGallery = ({ onRequireAuthForQuiz }: TemplateGalleryProps) => {
                       >
                         <img
                           src={cover}
+                          onError={({ currentTarget }) => {
+                            const fallback = fallbackCover(i);
+                            if (currentTarget.getAttribute("src") !== fallback) currentTarget.src = fallback;
+                          }}
                           alt={`Обложка квиза «${quiz.name}»`}
                           loading="lazy"
                           className="h-full w-full object-cover saturate-[0.86] contrast-[1.04] transition-all duration-700 group-hover:scale-[1.055] group-hover:saturate-100"
@@ -804,9 +635,7 @@ const LandingPage: React.FC = () => {
             <div
               className="potok-seo"
               dangerouslySetInnerHTML={{
-                __html: overviewHtml()
-                  .replace(/<h1>/g, "<h2>")
-                  .replace(/<\/h1>/g, "</h2>"),
+                __html: overviewHtml('h2'),
               }}
             />
           </details>

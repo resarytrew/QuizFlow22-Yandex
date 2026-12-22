@@ -68,6 +68,33 @@ describe('router loaders', () => {
     expect(loadQuiz).toHaveBeenCalledWith(quiz);
   });
 
+  it('does not replace the open editor on a preload, a cancelled load or a public snapshot', async () => {
+    const { Route } = await import('../routes/editorQuiz');
+    const { Route: NewRoute } = await import('../routes/editorNew');
+    const options = { params:{quizId:'quiz-1'}, context:{auth:{userId:'user-1'}} };
+    const load = Route.options.loader as Function;
+    await load({...options,preload:true});
+    await (NewRoute.options.loader as Function)({preload:true});
+    expect(getQuiz).not.toHaveBeenCalled();
+    expect(createNewQuiz).not.toHaveBeenCalled();
+    const cancelled = { abortController: { signal: { aborted: true } } };
+    await load({ ...options, ...cancelled });
+    await (NewRoute.options.loader as Function)(cancelled);
+    expect(createNewQuiz).not.toHaveBeenCalled();
+    expect(getQuiz).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    getQuiz.mockImplementationOnce(async () => {
+      controller.abort();
+      return { id: 'quiz-1', user_id: 'user-1' };
+    });
+    await load({ ...options, abortController: controller });
+    expect(getQuiz).toHaveBeenCalledOnce();
+    expect(loadQuiz).not.toHaveBeenCalled();
+    getQuiz.mockResolvedValueOnce({id:'quiz-1',visibility:'public'});
+    await expect(load(options)).rejects.toBeDefined();
+    expect(loadQuiz).not.toHaveBeenCalled();
+  });
+
   it('initializes a blank editor without a template', async () => {
     const { Route } = await import('../routes/editorNew');
 
@@ -120,6 +147,6 @@ describe('router loaders', () => {
 
     await expect(loadQuizForPlayer(quiz.id)).resolves.toEqual(quiz);
 
-    expect(getQuiz).toHaveBeenCalledWith(quiz.id);
+    expect(getQuiz).toHaveBeenCalledWith(quiz.id, 'player');
   });
 });

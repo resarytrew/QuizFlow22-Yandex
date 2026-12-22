@@ -57,35 +57,31 @@ export async function applyConfirmedPayment(
     ]);
     if (!plan) throw new AdminAuthError(409, "plan_not_found");
     const days = plan.period === "yearly" || plan.period === "year" ? 365 : 30;
-    const current = await queryOne(
-      "SELECT * FROM public.subscriptions WHERE user_id=$1 AND status IN ('active','past_due') FOR UPDATE",
-      [payment.user_id],
+    const savedMethod =
+      source === "webhook" &&
+      payment.save_payment_method &&
+      provider.payment_method?.saved
+        ? provider.payment_method.id
+        : null;
+    // The user lock above serializes different orders for this account. A
+    // canceled subscription is paid until its end date. Preserve its history
+    // and never reactivate its saved method when a new order is paid.
+    const subscription = await queryOne(
+      `INSERT INTO public.subscriptions
+         (user_id,plan_id,status,current_period_start,current_period_end,
+          cancel_at_period_end,last_payment_id,payment_method_id)
+       SELECT $1,$2,'active',now(),
+              GREATEST(now(),MAX(current_period_end)) + $3::int * interval '1 day',
+              $5,$4,$6
+       FROM public.subscriptions
+       WHERE user_id=$1 AND status IN ('active','past_due','canceled')
+       ON CONFLICT (user_id) WHERE status IN ('active','past_due')
+       DO UPDATE SET status='active',plan_id=EXCLUDED.plan_id,
+         current_period_end=EXCLUDED.current_period_end,
+         last_payment_id=EXCLUDED.last_payment_id,updated_at=now()
+       RETURNING id`,
+      [payment.user_id, payment.plan_id, days, paymentId, !savedMethod, savedMethod],
     );
-    let subscription;
-    if (current) {
-      subscription = await queryOne(
-        "UPDATE public.subscriptions SET status='active',plan_id=$2,current_period_end=GREATEST(now(),current_period_end)+($3::int*interval '1 day'),last_payment_id=$4,updated_at=now() WHERE id=$1 RETURNING id",
-        [current.id, payment.plan_id, days, paymentId],
-      );
-    } else {
-      const savedMethod =
-        source === "webhook" &&
-        payment.save_payment_method &&
-        provider.payment_method?.saved
-          ? provider.payment_method.id
-          : null;
-      subscription = await queryOne(
-        "INSERT INTO public.subscriptions(user_id,plan_id,status,current_period_start,current_period_end,cancel_at_period_end,last_payment_id,payment_method_id) VALUES($1,$2,'active',now(),now()+($3::int*interval '1 day'),$5,$4,$6) RETURNING id",
-        [
-          payment.user_id,
-          payment.plan_id,
-          days,
-          paymentId,
-          !savedMethod,
-          savedMethod,
-        ],
-      );
-    }
     await query(
       "INSERT INTO public.payment_applications(payment_id,subscription_id,source) VALUES($1,$2,$3)",
       [paymentId, subscription!.id, source],

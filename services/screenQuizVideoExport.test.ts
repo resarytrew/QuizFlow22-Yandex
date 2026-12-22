@@ -4,8 +4,8 @@ import {
   buildScreenQuizDisplayMediaOptions,
   canEncodeSeekableMp4,
   estimateScreenQuizVideoDurationMs,
+  exportScreenQuizToMp4,
   hasScreenQuizPlaybackStarted,
-  pickSupportedMp4MimeType,
   resolveScreenQuizCaptureAssetUrls,
   sanitizeVideoFileName,
 } from './screenQuizVideoExport';
@@ -20,28 +20,38 @@ describe('screenQuizVideoExport', () => {
     expect(sanitizeVideoFileName('...')).toBe('screen-quiz');
   });
 
-  it('picks the first MP4 MediaRecorder mime type supported by the browser', () => {
-    class MockMediaRecorder {
-      static isTypeSupported(mimeType: string) {
-        return mimeType === 'video/mp4';
-      }
-    }
-
-    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
-
-    expect(pickSupportedMp4MimeType()).toBe('video/mp4');
-  });
-
-  it('returns null when MP4 MediaRecorder is unavailable', () => {
-    vi.stubGlobal('MediaRecorder', undefined);
-
-    expect(pickSupportedMp4MimeType()).toBeNull();
-  });
-
   it('treats unavailable WebCodecs AVC encoding as unsupported for indexed MP4 export', async () => {
     vi.stubGlobal('VideoEncoder', undefined);
 
     await expect(canEncodeSeekableMp4()).resolves.toBe(false);
+  });
+
+  it('never tries to capture without a display API', async () => {
+    vi.stubGlobal('navigator', { mediaDevices: {} });
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    await expect(exportScreenQuizToMp4({ htmlContent: '', fileName: 'test', durationMs: 1000 }))
+      .rejects.toThrow('не поддерживает захват окна');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('opens synchronously and disposes the hint when template loading fails', async () => {
+    const close = vi.fn();
+    const revokeObjectURL = vi.fn();
+    const getDisplayMedia = vi.fn();
+    vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia } });
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:hint', revokeObjectURL });
+    const open = vi.fn(() => ({ closed: false, close }));
+    vi.stubGlobal('open', open);
+    const pending = exportScreenQuizToMp4({
+      htmlContent: async () => { throw new Error('template unavailable'); },
+      fileName: 'test', durationMs: 1000,
+    });
+    expect(open).toHaveBeenCalledOnce();
+    await expect(pending).rejects.toThrow('template unavailable');
+    expect(close).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:hint');
+    expect(getDisplayMedia).not.toHaveBeenCalled();
   });
 
   it('builds a CSP-isolated capture hint without scripts', () => {
@@ -72,15 +82,23 @@ describe('screenQuizVideoExport', () => {
     const html = [
       '<html><body>',
       '<script type="module" src="/assets/__quiz_template_runner.js"></script>',
+      '<script defer src="/assets/__quiz_template_runner_screenQuiz-abcdef0123456789.js"></script>',
       '<script type="module" src="/assets/__quiz_engine.js"></script>',
+      '<script type="module" src="/assets/__quiz_template_runner-0123456789abcdef.js"></script>',
       '</body></html>',
     ].join('');
 
+    expect(resolveScreenQuizCaptureAssetUrls(html, 'https://quiz.example')).toContain(
+      'src="https://quiz.example/assets/__quiz_template_runner_screenQuiz-abcdef0123456789.js"',
+    );
     expect(resolveScreenQuizCaptureAssetUrls(html, 'https://quiz.example')).toContain(
       'src="https://quiz.example/assets/__quiz_template_runner.js"',
     );
     expect(resolveScreenQuizCaptureAssetUrls(html, 'https://quiz.example')).toContain(
       'src="https://quiz.example/assets/__quiz_engine.js"',
+    );
+    expect(resolveScreenQuizCaptureAssetUrls(html, 'https://quiz.example')).toContain(
+      'src="https://quiz.example/assets/__quiz_template_runner-0123456789abcdef.js"',
     );
   });
 

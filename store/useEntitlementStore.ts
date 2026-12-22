@@ -1,14 +1,15 @@
+import { storeEvents } from './storeEvents';
+import { PLANS } from '../yc-functions/_shared/plans';
 import { create } from 'zustand';
 import { api } from '../services/apiClient';
 import { useAuthStore } from './useAuthStore';
-import type { Entitlement, Plan, Subscription, Payment } from '../types';
+import type { Entitlement, Plan, Subscription } from '../types';
 
 interface EntitlementState {
   initialized: boolean;
   loading: boolean;
   entitlement: Entitlement;
   subscription: Subscription | null;
-  payments: Payment[];
   plans: Plan[];
   lastError: string | null;
   networkUnreachable: boolean;
@@ -22,8 +23,8 @@ interface EntitlementState {
 const FREE_ENTITLEMENT: Entitlement = {
   plan: 'free',
   features: {
-    max_quizzes: 3,
-    ai_tier: 'basic',
+    max_quizzes: PLANS.free.quizzes,
+    ai_tier: PLANS.free.aiTier,
     hide_branding: false,
     premium_templates: false,
     unlimited_logic: false,
@@ -32,38 +33,42 @@ const FREE_ENTITLEMENT: Entitlement = {
   source: 'system',
 };
 
+let active: { userId: string; promise: Promise<void> } | undefined;
+let generation = 0;
+
 export const useEntitlementStore = create<EntitlementState>((set, get) => ({
   initialized: false,
   loading: false,
   entitlement: FREE_ENTITLEMENT,
   subscription: null,
-  payments: [],
   plans: [],
   lastError: null,
   networkUnreachable: false,
 
-  reset: () =>
+  reset: () => {
+    generation++;
+    active = undefined;
     set({
       initialized: false,
       loading: false,
       entitlement: FREE_ENTITLEMENT,
       subscription: null,
-      payments: [],
       plans: [],
       lastError: null,
       networkUnreachable: false,
-    }),
+    });
+  },
 
-  refresh: async (userId: string) => {
+  refresh: (userId: string) => {
+    if (useAuthStore.getState().user?.id !== userId) return Promise.resolve();
+    if (active?.userId === userId) return active.promise;
+    const token = ++generation;
+    const isCurrent = () => generation === token && useAuthStore.getState().user?.id === userId;
+    const promise = (async () => {
     set({ loading: true, lastError: null, networkUnreachable: false });
     try {
-      const sessionUserId = useAuthStore.getState().user?.id;
-      if (!sessionUserId || sessionUserId !== userId) {
-        set({ initialized: true, loading: false, entitlement: FREE_ENTITLEMENT });
-        return;
-      }
-
       const data = await api.getEntitlement();
+      if (!isCurrent()) return;
 
       set({
         initialized: true,
@@ -71,27 +76,22 @@ export const useEntitlementStore = create<EntitlementState>((set, get) => ({
         entitlement: {
           plan: data.tier || 'free',
           features: {
+            ...data.features,
             max_quizzes: data.quizzes_limit,
-            ai_tier: data.ai_questions_limit > 50 ? 'advanced' : 'basic',
-            hide_branding: data.has_media_upload || false,
-            premium_templates: false,
-            unlimited_logic: false,
+            ai_tier: PLANS[data.tier].aiTier,
+            hide_branding: data.features?.hide_branding ?? (data.tier === 'pro'),
+            premium_templates: data.features?.premium_templates ?? (data.tier === 'pro'),
+            unlimited_logic: data.features?.unlimited_logic ?? (data.tier === 'pro'),
           },
           valid_until: data.current_period_end || null,
-          source: data.tier === 'pro' ? 'admin' : 'system',
+          source: data.source ?? 'system',
         },
-        subscription: data.tier === 'pro' ? {
-          id: data.yookassa_subscription_id || '',
-          plan_id: 'pro_monthly',
-          status: data.status || 'active',
-          current_period_start: '',
-          current_period_end: data.current_period_end || '',
-          cancel_at_period_end: false,
-          canceled_at: null,
-        } : null,
+        plans: data.plans ?? [],
+        subscription: data.subscription ?? null,
         lastError: null,
       });
     } catch (e) {
+      if (!isCurrent()) return;
       const isNetworkError = e instanceof TypeError && /fetch/i.test(e.message);
       if (isNetworkError) {
         if (import.meta.env.DEV) {
@@ -111,10 +111,15 @@ export const useEntitlementStore = create<EntitlementState>((set, get) => ({
           initialized: true,
           loading: false,
           entitlement: FREE_ENTITLEMENT,
+          subscription: null,
+          plans: [],
           lastError: e instanceof Error ? e.message : 'unknown',
         });
       }
     }
+    })().finally(() => { if (token === generation) active = undefined; });
+    active = { userId, promise };
+    return promise;
   },
 
   hasFeature: (feature) => {
@@ -137,3 +142,5 @@ export const useEntitlementStore = create<EntitlementState>((set, get) => ({
 
   isPro: () => get().entitlement.plan === 'pro',
 }));
+
+storeEvents.on('SIGNED_OUT', () => useEntitlementStore.getState().reset());

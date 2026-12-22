@@ -56,13 +56,8 @@ function apiSegments(event: any): string[] {
 }
 
 function withParams(event: any, params: Record<string, string | undefined>): any {
-  const headers = Object.fromEntries(
-    Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]),
-  );
-
   return {
     ...event,
-    headers,
     pathParameters: {
       ...(event.pathParameters || {}),
       ...Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined)),
@@ -70,10 +65,10 @@ function withParams(event: any, params: Record<string, string | undefined>): any
   };
 }
 
-function response(statusCode: number, body: unknown) {
+function response(origin: string | undefined, statusCode: number, body: unknown) {
   return {
     statusCode,
-    headers: corsHeaders(),
+    headers: { ...corsHeaders(origin), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   };
 }
@@ -90,65 +85,70 @@ async function dispatch(event: any, handler: Handler, params: Record<string, str
   };
 }
 
-export async function handler(event: any) {
-  if (event.httpMethod === 'OPTIONS') return handleCors(event);
-
-  const [resource, ...rest] = apiSegments(event);
-  const method = String(event.httpMethod || 'GET').toUpperCase();
-  const origin = event.headers?.origin || event.headers?.Origin;
-  const cookie = event.headers?.cookie || event.headers?.Cookie || '';
+export async function handler(request: any) {
+  const headers = Object.fromEntries(
+    Object.entries(request.headers || {}).map(([key, value]) => [key.toLowerCase(), String(value)]),
+  );
+  const method = String(request.httpMethod || 'GET').toUpperCase();
+  const event = { ...request, headers, httpMethod: method };
+  const { origin, cookie } = headers;
+  if (method === 'OPTIONS') return handleCors(event);
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-      && String(cookie).includes(`${SESSION_COOKIE}=`)
+      && cookie?.includes(`${SESSION_COOKIE}=`)
       && !isAllowedOrigin(origin)) {
-    return dispatch(event, async () => ({
-      statusCode: 403,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-      body: JSON.stringify({ error: 'Недопустимый источник запроса.' }),
-    }));
+    return response(origin, 403, { error: 'Недопустимый источник запроса.' });
   }
 
+  let segments: string[];
+  try {
+    segments = apiSegments(event);
+  } catch (error) {
+    if (error instanceof URIError) return response(origin, 400, { error: 'Invalid request path' });
+    throw error;
+  }
+  const [resource, ...rest] = segments;
   try {
     switch (resource) {
       case 'quizzes':
-        return dispatch(event, quizzesHandler, { id: rest[0] });
+        return await dispatch(event, quizzesHandler, { id: rest[0] });
 
       case 'results':
-        return dispatch(event, resultsHandler);
+        return await dispatch(event, resultsHandler);
 
       case 'billing': {
         const action = rest.join('/');
-        if (action === 'redeem-promo') return dispatch(event, redeemPromoHandler);
-        if (action === 'grant-pro') return dispatch(event, grantProHandler);
-        return dispatch(event, billingHandler, { action });
+        if (action === 'redeem-promo') return await dispatch(event, redeemPromoHandler);
+        if (action === 'grant-pro') return await dispatch(event, grantProHandler);
+        return await dispatch(event, billingHandler, { action });
       }
 
       case 'admin':
-        return dispatch(event, adminHandler, { action: rest.join('/') });
+        return await dispatch(event, adminHandler, { action: rest.join('/') });
 
       case 'support':
         if (rest[0] === 'tickets' && rest[1] && rest[2] === 'messages') {
-          return dispatch(event, supportHandler, { ticketId: rest[1] });
+          return await dispatch(event, supportHandler, { ticketId: rest[1] });
         }
-        if (rest[0] === 'tickets' && !rest[1]) return dispatch(event, supportHandler);
-        return response(404, { error: 'Not found' });
+        if (rest[0] === 'tickets' && !rest[1]) return await dispatch(event, supportHandler);
+        return response(origin, 404, { error: 'Not found' });
 
       case 'ai-proxy':
-        return dispatch(event, aiProxyHandler);
+        return await dispatch(event, aiProxyHandler);
 
       case 'upload':
-        return dispatch(event, uploadHandler);
+        return await dispatch(event, uploadHandler);
 
       case 'sessions':
-        return dispatch(event, sessionsHandler, { action: rest[0] || 'create' });
+        return await dispatch(event, sessionsHandler, { action: rest[0] || 'create' });
 
       case 'auth':
-        return dispatch(event, authHandler, { action: rest.join('/') });
+        return await dispatch(event, authHandler, { action: rest.join('/') });
 
       default:
-        return response(404, { error: 'Not found' });
+        return response(origin, 404, { error: 'Not found' });
     }
   } catch (error) {
-    console.error('Router error:', error);
-    return response(500, { error: 'Internal server error' });
+    console.error('Router error:', error instanceof Error ? error.name : 'UnknownError');
+    return response(origin, 500, { error: 'Internal server error' });
   }
 }

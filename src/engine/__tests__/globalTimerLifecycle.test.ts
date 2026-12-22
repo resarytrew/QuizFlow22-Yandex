@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupGlobalTimer } from '../globalTimer';
 import { buildIndexes } from '../indexing';
 import { processNode } from '../navigation';
-import { resetState } from '../state';
+import { getState, resetState } from '../state';
 
 vi.mock('../render', () => ({ renderNode: vi.fn(), renderError: vi.fn() }));
 vi.mock('../hud', () => ({ updateHUD: vi.fn() }));
@@ -16,6 +16,25 @@ describe('global timer lifecycle', () => {
     buildIndexes({ nodes: [{ id: 'result', type: 'resultNode', data: {} }], edges: [] });
   });
   afterEach(() => { resetState(); vi.useRealTimers(); });
+
+  it('discards a pending logic transition after navigation or a reset', () => {
+    buildIndexes({
+      nodes: [
+        {id:'start',type:'startNode',data:{}},
+        {id:'question',type:'questionNode',data:{}},
+        {id:'result',type:'resultNode',data:{}},
+      ],
+      edges: [{source:'start', target:'question'}],
+    });
+    processNode('start');
+    processNode('result');
+    vi.runAllTimers();
+    expect(getState().currentNodeId).toBe('result');
+    processNode('start');
+    resetState();
+    vi.runAllTimers();
+    expect(getState().currentNodeId).toBeNull();
+  });
 
   it('stops the timer when a result is reached', () => {
     const navigate = vi.fn();

@@ -6,6 +6,8 @@ vi.mock('../_shared/yookassa',async importOriginal=>({...await importOriginal<ty
 beforeEach(()=>{
   vi.resetModules();
   vi.stubEnv('BILLING_WEBHOOK_SECRET','webhook-test-secret');
+  vi.stubEnv('YOOKASSA_SHOP_ID','test-shop');
+  vi.stubEnv('YOOKASSA_SECRET_KEY','test-only');
   mocks.query.mockReset().mockResolvedValue([]);
   mocks.queryOne.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce({id:'local-payment'});
   mocks.provider.mockReset().mockResolvedValue({id:'provider-payment',status:'succeeded'});
@@ -31,6 +33,28 @@ it.each([
 it('rejects the wrong secret before touching provider or database',async()=>{
   const {handler}=await import('../api-billing');
   expect((await handler(event('/api/billing/yookassa-webhook?key=wrong'))).statusCode).toBe(403);
+  expect(mocks.queryOne).not.toHaveBeenCalled();
+  expect(mocks.provider).not.toHaveBeenCalled();
+});
+
+it('does not record a notification or contact the provider when billing is disabled',async()=>{
+  vi.stubEnv('YOOKASSA_SECRET_KEY',undefined);
+  const {handler}=await import('../api-billing');
+  const result=await handler(event('/api/billing/yookassa-webhook','webhook-test-secret'));
+  expect(result.statusCode).toBe(503);
+  expect(mocks.queryOne).not.toHaveBeenCalled();
+  expect(mocks.query).not.toHaveBeenCalled();
+  expect(mocks.provider).not.toHaveBeenCalled();
+});
+
+it.each([
+  [undefined,400], ['null',400], ['{}',400],
+  [JSON.stringify({type:'notification',event:'payment.succeeded',object:{id:42}}),400],
+  [JSON.stringify({type:'notification',event:'payment.succeeded',object:{id:'я'.repeat(16400)}}),413],
+] as const)('checks notification types and UTF-8 byte length (%#)',async(body,status)=>{
+  const {handler}=await import('../api-billing');
+  const result=await handler({...event('/api/billing/yookassa-webhook','webhook-test-secret'),body});
+  expect(result.statusCode).toBe(status);
   expect(mocks.queryOne).not.toHaveBeenCalled();
   expect(mocks.provider).not.toHaveBeenCalled();
 });

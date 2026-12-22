@@ -1,5 +1,6 @@
+import { mergeReports, type AnalyticsPage } from '../utils/quizAnalytics';
+import { rememberNextCursor } from '../utils/pagination';
 import toast from 'react-hot-toast';
-import { validateAdminEntity } from '../yc-functions/_shared/admin-contracts';
 import type { AdminSupportMutationResponse, AdminReportMutationResponse } from "../types";
 import type {
   AdminFinancesParams,
@@ -27,16 +28,17 @@ import type {
   AdminUsersParams,
   AdminUsersResponse,
   PublicQuiz,
+  Plan, Payment, Subscription, Entitlement,
   QuizData,
-  QuizResult,
-  QuizSession,
   SubscriptionStatus,
   SupportTicketCategory,
   SupportTicketMessage,
   UserSupportTicket,
 } from '../types';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+import { getApiBaseUrl } from './quizGenerator/env';
+
+const API_BASE = getApiBaseUrl();
 
 type QueryValue = string | number | boolean | null | undefined;
 type QuizMutationPayload = Partial<Pick<Quiz, 'name' | 'visibility' | 'is_favorite' | 'quiz_data'>> & Record<string, unknown>;
@@ -49,12 +51,16 @@ type AiProxyPayload = {
 };
 type BillingEntitlementResponse = {
   tier: 'free' | 'pro';
+  plan_id?: string;
   status?: SubscriptionStatus;
   current_period_end?: string | null;
   quizzes_limit: number | null;
   ai_questions_limit: number;
   has_media_upload?: boolean;
-  yookassa_subscription_id?: string | null;
+  source?: Entitlement['source'];
+  plans?: Plan[];
+  subscription?: Subscription | null;
+  features?: Entitlement['features'];
 };
 type AdminSupportReplyResponse = AdminSupportMutationResponse & { staff: AdminStaffSession; message: SupportTicketMessage; generated_at: string };
 type AdminPromocodeMutationResponse = { staff: AdminStaffSession; promocode: AdminPromocodeItem; generated_at: string };
@@ -87,12 +93,13 @@ export async function apiRequest<T>(
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     const requestId = error.request_id || response.headers.get('X-Request-ID');
-    throw new Error(`${error.error || `API error: ${response.status}`}${requestId ? ` (ID: ${requestId})` : ''}`);
+    throw Object.assign(new Error(`${error.error || `API error: ${response.status}`}${requestId ? ` (ID: ${requestId})` : ''}`), { status: response.status, code: error.error });
   }
 
   if (response.status === 204) return undefined as T;
   const data = await response.json();
   if (path.startsWith('/admin/')) {
+    const { validateAdminEntity } = await import('../yc-functions/_shared/admin-contracts');
     validateAdminEntity(data);
     if (options.method && options.method !== 'GET') toast.success('Изменения сохранены');
   }
@@ -100,6 +107,10 @@ export async function apiRequest<T>(
 }
 
 interface Quiz {
+  user_id?: string;
+  node_count?: number;
+  question_count?: number;
+  template_id?: string;
   revision?: number;
   has_published_version?: boolean;
   moderation_status?: string;
@@ -122,36 +133,85 @@ interface AssetItem {
   folder: string;
 }
 
+interface QuizPage<T> {
+  items: T[];
+  next_cursor: string | null;
+  total?: number;
+  facets?: { templates: string[]; keywords: string[] };
+}
+type ListOptions = { q?: string; limit?: number; cursor?: string; featured?: boolean; template?: string; keyword?: string; facets?: boolean };
+async function quizPage<T>(params: ListOptions & { public?: boolean; summary?: boolean }, signal?: AbortSignal): Promise<QuizPage<T>> {
+  const result = await apiRequest<QuizPage<T> | T[]>(withQuery('/quizzes', { ...params, paged: true }), { signal });
+  return Array.isArray(result) ? { items: result, next_cursor: null } : result;
+}
+
+async function collectQuizzes<T extends {id: string}>(params: ListOptions & { public?: boolean; summary?: boolean }, signal?: AbortSignal) {
+  const byId = new Map<string, T>();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page: QuizPage<T> = await quizPage<T>({ ...params, cursor }, signal);
+    rememberNextCursor(seen, page.next_cursor, 'квизов');
+    for (const row of page.items) byId.set(row.id, row);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return Array.from(byId.values());
+}
+
 export const api = {
   // ─── Quizzes ────────────────────────────────────────────────
-  listQuizzes: () => apiRequest<Quiz[]>('/quizzes'),
-  getQuiz: (id: string) => apiRequest<Quiz>(`/quizzes/${id}`),
+  listQuizzes: (q?: string, signal?: AbortSignal) => collectQuizzes<Quiz>({ q }, signal),
+  getQuiz: (id: string, view?: 'player') => apiRequest<Quiz>(withQuery(`/quizzes/${id}`, { view })),
   createQuiz: (data: QuizMutationPayload) => apiRequest<Quiz>('/quizzes', {
     method: 'POST',
     body: JSON.stringify(data),
   }),
-  updateQuiz: (id: string, data: QuizMutationPayload) => apiRequest<Quiz>(`/quizzes/${id}`, {
+  updateQuiz: (id: string, data: Omit<QuizMutationPayload, 'quiz_data'> & { quiz_data?: Partial<QuizData> }) => apiRequest<Quiz>(`/quizzes/${id}`, {
     method: 'PUT',
     body: JSON.stringify(data),
   }),
   deleteQuiz: (id: string) => apiRequest<void>(`/quizzes/${id}`, {
     method: 'DELETE',
   }),
-  listPublicQuizzes: () => apiRequest<PublicQuiz[]>('/quizzes?public=true&summary=true'),
+  listPublicQuizzes: (options: ListOptions = {}, signal?: AbortSignal) =>
+    collectQuizzes<PublicQuiz>({ public: true, summary: true, ...options }, signal),
+  publicQuizPage: (options: ListOptions = {}, signal?: AbortSignal) =>
+    quizPage<PublicQuiz>({ public: true, summary: true, ...options }, signal),
 
   // ─── Results ────────────────────────────────────────────────
   saveResult: (data: ResultMutationPayload) => apiRequest<{ id: string; score: number }>('/results', {
     method: 'POST',
     body: JSON.stringify(data),
   }),
-  getQuizAnalytics: (quizId: string) => apiRequest<{ sessions: QuizSession[]; results: QuizResult[] }>(
-    withQuery('/results', { quiz_id: quizId }),
-  ),
+  async getQuizAnalytics(quizId: string, from?: string, signal?: AbortSignal) {
+    const all: AnalyticsPage = { sessions: [], results: [] };
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page: AnalyticsPage = await apiRequest<AnalyticsPage>(
+        withQuery('/results', { quiz_id: quizId, from, until: all.until, cursor }), {signal});
+      rememberNextCursor(seen, page.next_cursor, 'аналитики');
+      all.sessions.push(...page.sessions);
+      all.results.push(...page.results);
+      all.summary ??= page.summary;
+      all.until ??= page.until;
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+    const plays = mergeReports(all);
+    if (!all.summary || all.summary.totalSessions !== plays.length)
+      throw new Error('Получена неполная статистика. Обновите данные перед экспортом.');
+    return { plays, summary: all.summary };
+  },
 
   // ─── Billing ────────────────────────────────────────────────
-  createCheckout: (plan: string) => apiRequest<{ confirmation_url: string; payment_id: string; amount: number; currency: string }>('/billing/create-checkout', {
+  paymentStatus: (orderId: string, signal?: AbortSignal) =>
+    apiRequest<{ status: Payment['status']; applied: boolean }>('/billing/payment-status', {
+      method: 'POST', signal, body: JSON.stringify({ order_id: orderId }),
+    }),
+  paymentHistory: (signal?: AbortSignal) => apiRequest<Payment[]>('/billing/payment-history', {method:'POST',signal}),
+  createCheckout: (plan: string, paymentMethod: 'sbp' | 'any', expectedPrice?: number) => apiRequest<{ confirmation_url: string; payment_id: string; amount: number; currency: string }>('/billing/create-checkout', {
     method: 'POST',
-    body: JSON.stringify({ plan }),
+    body: JSON.stringify({ plan, payment_method: paymentMethod, expected_price_kopecks: expectedPrice }),
   }),
   getEntitlement: () => apiRequest<BillingEntitlementResponse>('/billing/get-entitlement', {
     method: 'POST',

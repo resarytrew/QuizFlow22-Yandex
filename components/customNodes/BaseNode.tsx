@@ -5,7 +5,7 @@ import { createIsNodeSelectedSelector, useCanvasStore } from "../../store/useCan
 import { useEntitlementStore } from "../../store/useEntitlementStore";
 import { COLOR_CLASSES, type NodeColor } from "./nodeColors";
 import { CustomNodeType, isProNode } from "../../types";
-import { hasFeature } from "../Paywall";
+import { hasFeature } from "../planFeatures";
 
 interface BaseNodeProps {
   title: string;

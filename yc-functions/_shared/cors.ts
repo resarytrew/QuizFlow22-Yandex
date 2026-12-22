@@ -1,7 +1,7 @@
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://mykviz.ru,https://mykviz.online,http://localhost:5173,http://127.0.0.1:5173')
   .split(',')
   .map(s => s.trim())
-  .filter(Boolean);
+  .filter(origin => origin && origin !== '*' && origin !== 'null');
 
 export function isAllowedOrigin(origin?: string): boolean {
   if (!origin) return process.env.NODE_ENV === 'test';
@@ -9,12 +9,11 @@ export function isAllowedOrigin(origin?: string): boolean {
 }
 
 export function corsHeaders(origin?: string): Record<string, string> {
-  const allowed = origin && ALLOWED_ORIGINS.includes(origin)
-    ? origin
-    : ALLOWED_ORIGINS[0] || '*';
+  // Never attach credentials or a fallback origin to an unrelated response.
+  if (!origin || !ALLOWED_ORIGINS.includes(origin)) return { Vary: 'Origin' };
 
   return {
-    'Access-Control-Allow-Origin': allowed,
+    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'content-type, x-request-id, x-admin-secret, x-cron-secret',

@@ -2,7 +2,7 @@
 
 Код не содержит фиктивных production credentials. До deployment новой версии создайте реальные Postbox/Yandex ID значения и сохраните их в Yandex Lockbox secret `potok-secrets`.
 
-## Уже выполнено в production 12.09.2026
+## Историческая запись от 12.09.2026
 
 - SQL-схема `003_quizflow_auth.sql` применена к текущей Yandex Managed PostgreSQL.
 - UUID и существующие строки `public.users` не изменялись.
@@ -10,7 +10,7 @@
 - Повторный просмотр всех text/json/jsonb полей `public` показал `0` ссылок прежнего Storage.
 - Временные migration Cloud Functions удалены после проверки.
 
-Миграция идемпотентна, поэтому её можно безопасно повторить перед cutover.
+Эта запись описывает состояние на дату работ. Перед повторным применением 003 проверьте текущую схему, резервную копию и результат на тестовой базе.
 
 ## Обязательные Lockbox keys
 
@@ -32,7 +32,6 @@ YANDEX_OAUTH_CLIENT_SECRET
 POSTBOX_SMTP_USER
 POSTBOX_SMTP_PASSWORD
 POSTBOX_FROM_EMAIL
-POSTBOX_FROM_NAME
 
 FRONTEND_URL
 ALLOWED_ORIGINS
@@ -41,11 +40,11 @@ ALLOWED_ORIGINS
 - `OTP_PEPPER` и `SESSION_PEPPER`: независимые случайные значения не менее 32 байт.
 - `MFA_ENCRYPTION_KEY`: ровно 32 случайных байта в Base64 или 64 hex-символа.
 - `POSTBOX_FROM_EMAIL`: подтверждённый sender, например `no-reply@mykviz.ru`.
-- `POSTBOX_FROM_NAME`: `Поток`.
+- `POSTBOX_FROM_NAME` можно пропустить. По умолчанию используется «Поток».
 - `FRONTEND_URL`: `https://mykviz.ru`.
 - `ALLOWED_ORIGINS`: `https://mykviz.ru,https://mykviz.online`.
 
-Остальные существующие keys billing, AI и Object Storage сохраняются. Секреты не должны иметь префикс `VITE_`.
+Для нового выпуска API обязательны все перечисленные в блоке ключи, включая сертификат PostgreSQL, оба параметра Yandex ID и три параметра Postbox. В действующих привязках допускаются другие имена ключей Lockbox. Перенос ссылок в отдельные функции поддерживает старые версии без отдельного `PG_PORT`, если применяется порт 6432 по умолчанию. Не задавайте серверные секреты через `VITE_*`. См. [порядок выбора версий](README.md#выбор-версии-и-работа-с-lockbox).
 
 ## Yandex Cloud Postbox
 
@@ -61,20 +60,21 @@ Runtime отправляет письма только через `postbox.cloud
 
 1. Создайте OAuth-приложение для web-сервиса.
 2. Разрешите доступ к email и базовой информации профиля.
-3. Добавьте единственный production callback:
+3. Зарегистрируйте адрес возврата для каждого используемого режима. Начало входа, callback и последующий запрос сессии должны идти через один и тот же хост API. Cookie привязаны к хосту. При переходе между режимами предусмотрите оба адреса на время совместной работы клиентов.
 
-```text
-https://mykviz.ru/api/auth/yandex/callback
-```
+| API браузера | Адрес возврата для `FRONTEND_URL=https://mykviz.ru` |
+|---|---|
+| `https://api.mykviz.ru/api` | `https://api.mykviz.ru/api/auth/yandex/callback` |
+| `/api` на основном домене | `https://mykviz.ru/api/auth/yandex/callback` |
 
 4. Сохраните application ID и secret в `YANDEX_OAUTH_CLIENT_ID` и `YANDEX_OAUTH_CLIENT_SECRET`.
 
-Backend использует Authorization Code, `state` и PKCE S256. Access token применяется только для запроса профиля и не сохраняется.
+Проверьте, что шлюз передаёт `Host: api.mykviz.ru` для прямого обращения к API. Для остальных хостов обработчик формирует адрес возврата из `FRONTEND_URL`. Проверьте доставку обеих строк `Set-Cookie` на callback и успешный запрос `/auth/me`. Не сохраняйте query-параметры, cookie или заголовки авторизации в журнале. Сервер использует Authorization Code, `state` и PKCE S256. Токен доступа применяется только для запроса профиля.
 
 ## Порядок переключения
 
 1. Сделайте snapshot Managed PostgreSQL.
-2. Примените auth schema:
+2. Проверьте схему авторизации. Если нужна миграция 003, выполните её в отдельной функции после проверки источника привязок `$latest`.
 
 ```powershell
 ./deploy/apply-auth-migration.ps1
@@ -83,7 +83,7 @@ Backend использует Authorization Code, `state` и PKCE S256. Access to
 3. Убедитесь, что все keys присутствуют в `potok-secrets`.
 4. Разверните unified API Function с Node.js 22.
 5. Обновите API Gateway из `yc-functions/deploy/gateway-spec.yaml`.
-6. Настройте same-origin CDN route:
+6. Если выбран относительный адрес `/api`, настройте для него правило CDN.
 
 ```powershell
 ./deploy/configure-api-cdn.ps1
@@ -92,7 +92,7 @@ Backend использует Authorization Code, `state` и PKCE S256. Access to
 7. Проверьте `/api/auth/me`, регистрацию/OTP, reset, Yandex OAuth и admin TOTP.
 8. Разверните frontend.
 9. Проверьте старого пользователя через `forgot-password`: новый credential связывается с прежним `public.users.id`, поэтому квизы, PRO, платежи и подписки остаются на месте.
-10. После smoke tests отключите и удалите прежний внешний проект авторизации/хранилища.
+10. Сохраните предыдущие версии и контрольные показатели для отката. Вывод старых систем из эксплуатации согласуйте отдельно.
 
 ## Smoke tests
 

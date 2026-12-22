@@ -6,6 +6,8 @@
       "ES2022"
     ],
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
@@ -24,6 +26,8 @@
   },
   "include": [
     "public-quiz-seo/**/*.ts",
+    "billing-*/**/*.ts",
+    "save-quiz-session/**/*.ts",
     "_shared/**/*.ts",
     "api-router/**/*.ts",
     "api-auth/**/*.ts",

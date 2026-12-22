@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getUserInitial } from './HeaderUserMenu';
+import { getUserInitial } from './getUserInitial';
 
 describe('getUserInitial', () => {
   it('uses an uppercase first email character', () => {

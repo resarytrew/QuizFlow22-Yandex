@@ -1,9 +1,10 @@
 import { query } from './db';
 import { applyConfirmedPayment } from './payment-application';
-import { getYookassaPayment } from './yookassa';
+import { getYookassaPayment, yookassaAuthHeader } from './yookassa';
 
 /** Recover missed notifications using only provider-confirmed, account-owned payments. */
 export async function reconcileUserPayments(userId: string) {
+  if (!yookassaAuthHeader()) return;
   // Claim a small batch atomically. Concurrent tabs and return-page polling must
   // not repeatedly call the provider or hold database locks during HTTP requests.
   const payments = await query<{ id: string; provider_payment_id: string }>(

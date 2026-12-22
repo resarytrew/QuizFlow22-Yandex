@@ -41,7 +41,7 @@ export function renderError(message: string): void {
   view.replaceChildren(div);
 }
 
-export interface RenderNavigation {
+interface RenderNavigation {
   resolveNextNode(nodeId: string, handle: string | null): string | null;
   processNode(nodeId: string): void;
 }
@@ -86,12 +86,23 @@ export function renderNode(node: QuizNode, navigation: RenderNavigation): void {
   const renderer = nodeRenderers[node.type] ?? renderDefault;
   renderer(node, controls, {
     continueFrom(currentNode, handle) {
+      if (!view.contains(container)) return false;
       const next = navigation.resolveNextNode(currentNode.id, handle);
-      if (!next) return false;
+      if (!next) {
+        if (!controls.querySelector('[role="alert"]')) {
+          const message = document.createElement('p');
+          message.role = 'alert';
+          message.textContent = 'Для ответа не задан переход. Выберите другой вариант или сообщите автору.';
+          controls.appendChild(message);
+        }
+        return false;
+      }
       navigation.processNode(next);
       return true;
     },
-    navigateTo: navigation.processNode,
+    navigateTo(id) {
+      if (view.contains(container)) navigation.processNode(id);
+    },
     playSound(type, overrideUrl) {
       playSound(type, getDesignSettings(), overrideUrl);
     },
@@ -105,6 +116,11 @@ export function renderNode(node: QuizNode, navigation: RenderNavigation): void {
   });
 
   view.replaceChildren(container);
+  // contentWindow is assigned only after the iframe is attached to the page.
+  if (videoLock.isLocked) {
+    videoLock.iframeWindow = container.querySelector("iframe")?.contentWindow ?? null;
+    setupRutubeListener();
+  }
 }
 
 function renderMedia(node: QuizNode, container: HTMLElement): void {
@@ -124,8 +140,7 @@ function renderMedia(node: QuizNode, container: HTMLElement): void {
     if (node.data.isRequiredWatch) {
       pauseBgMusic();
       videoLock.isLocked = true;
-      videoLock.iframeWindow = iframe.contentWindow;
-      setupRutubeListener();
+
     }
   } else if (node.data.imageUrl) {
     const safe = sanitizeAssetUrl(node.data.imageUrl);

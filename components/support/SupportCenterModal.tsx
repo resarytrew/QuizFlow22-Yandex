@@ -152,7 +152,6 @@ const SupportCenterModal: React.FC<SupportCenterModalProps> = ({ isOpen, onClose
     setError(null);
     try {
       const ticket = await createSupportTicket({
-        userId: session.user.id,
         email: session.user.email ?? null,
         subject,
         category,
@@ -177,7 +176,7 @@ const SupportCenterModal: React.FC<SupportCenterModalProps> = ({ isOpen, onClose
     setSending(true);
     setError(null);
     try {
-      const message = await sendSupportMessage(selected.id, session.user.id, reply);
+      const message = await sendSupportMessage(selected.id, reply);
       setMessages((current) => [...current, message]);
       setReply('');
     } catch {

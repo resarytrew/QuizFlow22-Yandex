@@ -4,9 +4,10 @@ import { loadQuizForPlayer } from '../services/loadQuizForPlayer.ts';
 
 interface QuizPlayerProps {
   quizId: string;
+  data: Awaited<ReturnType<typeof import('../services/apiClient').api.getQuiz>>;
 }
 
-const QuizPlayer: React.FC<QuizPlayerProps> = ({ quizId }) => {
+const QuizPlayer: React.FC<QuizPlayerProps> = ({ quizId, data }) => {
     const [htmlContent, setHtmlContent] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -14,10 +15,9 @@ const QuizPlayer: React.FC<QuizPlayerProps> = ({ quizId }) => {
     useEffect(() => {
         let cancelled = false;
         const load = async () => {
-            // preview=true: движок загружается как <script type="module" src="/__quiz_engine.js">.
-            // Иначе inline-движок блокируется строгой CSP родительской страницы
-            // (script-src 'self' без unsafe-inline) и пользователь видит пустой шаблон.
-            const result = await loadQuizForPlayer(quizId, { preview: true });
+            // srcdoc наследует CSP приложения. Скрипт нужного шаблона загружается
+            // с того же сайта, а данные квиза передаются отдельным JSON.
+            const result = await loadQuizForPlayer(quizId, { preview: true, data });
             if (cancelled) return;
             if (!result.ok) {
                 setError(result.message);
@@ -28,7 +28,7 @@ const QuizPlayer: React.FC<QuizPlayerProps> = ({ quizId }) => {
         };
         load();
         return () => { cancelled = true; };
-    }, [quizId]);
+    }, [quizId, data]);
 
     if (isLoading) {
         return (

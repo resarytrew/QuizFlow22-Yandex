@@ -1,6 +1,6 @@
 export const siteOrigin = 'https://mykviz.ru';
-export const siteTitle = 'Поток — визуальный редактор и конструктор квизов';
-export const siteDescription = 'Создавайте квизы, онлайн-тесты, викторины и опросы без программирования. Поток — визуальный редактор с ветвлением вопросов, шаблонами и публикацией по ссылке.';
+const siteTitle = 'Поток — визуальный редактор и конструктор квизов';
+const siteDescription = 'Создавайте квизы, онлайн-тесты, викторины и опросы без программирования. Поток — визуальный редактор с ветвлением вопросов, шаблонами и публикацией по ссылке.';
 
 export const guides = [
   {
@@ -40,13 +40,14 @@ export const guides = [
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
-export function guideLinks() {
+function guideLinks() {
   return `<nav aria-label="Руководства по созданию квизов"><ul>${guides.map((guide) => `<li><a href="/${guide.slug}.html">${escapeHtml(guide.title)}</a></li>`).join('')}</ul></nav>`;
 }
 
 // Trusted, escaped editorial content shared by the initial HTML and the React landing.
 export function overviewHtml(heading: 'h1' | 'h2' = 'h1') {
-  return `<section class="seo-content"><${heading}>${siteTitle}</${heading}><p>${siteDescription}</p><p>В Потоке вопросы и информационные экраны соединяются на графе. Настраивайте переходы между ответами, добавляйте изображения, аудио и видео, проверяйте сценарий в предпросмотре и делитесь готовым квизом.</p><h3>Квизы для обучения и интерактивных сценариев</h3><p>Подготовьте учебный тест, викторину для занятия, опрос с разными маршрутами или интерактивную историю. Начните с шаблона или соберите собственный сценарий в редакторе.</p>${guideLinks()}<p><a href="/quizzes/">Публичные квизы</a> · <a href="/#/templates">Выбрать шаблон</a> · <a href="/#/docs">Документация</a> · <a href="/#/?authModal=open">Начать создание квиза</a></p></section>`;
+  const subheading = heading === 'h1' ? 'h2' : 'h3';
+  return `<section class="seo-content"><${heading}>${siteTitle}</${heading}><p>${siteDescription}</p><p>В Потоке вопросы и информационные экраны соединяются на графе. Настраивайте переходы между ответами, добавляйте изображения, аудио и видео, проверяйте сценарий в предпросмотре и делитесь готовым квизом.</p><${subheading}>Квизы для обучения и интерактивных сценариев</${subheading}><p>Подготовьте учебный тест, викторину для занятия, опрос с разными маршрутами или интерактивную историю. Начните с шаблона или соберите собственный сценарий в редакторе.</p>${guideLinks()}<p><a href="/quizzes/index.html">Публичные квизы</a> · <a href="/#/templates">Выбрать шаблон</a> · <a href="/#/docs">Документация</a> · <a href="/#/?authModal=open">Начать создание квиза</a></p></section>`;
 }
 
 export function guideHtml(guide: typeof guides[number]) {

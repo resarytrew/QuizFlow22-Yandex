@@ -2,7 +2,7 @@
   --potok-background: #f5f5f5;
   --potok-text: #383838;
   --potok-muted: #646464;
-  --potok-accent: #eb058c;
+  --potok-accent: #c70073;
   background: var(--potok-background);
   color: var(--potok-text);
   font-family: Arial, Helvetica, sans-serif;
@@ -62,7 +62,7 @@
 .potok-header .potok-button-secondary {
   padding: 12px 20px;
   border-color: #eb058c90;
-  color: #eb058c;
+  color: #c70073;
 }
 .potok-mobile-menu {
   display: none;
@@ -88,7 +88,7 @@
 .potok-button {
   background: var(--potok-accent);
   color: #ffffff;
-  border: 1px solid #eb058c;
+  border: 1px solid #c70073;
   box-shadow: 0 6px 30px #eb058c15;
 }
 .potok-button:hover {
@@ -156,7 +156,7 @@
   font-size: 12px;
   letter-spacing: 0.13em;
   line-height: 1.8;
-  color: #686868;
+  color: #555555;
   margin-bottom: 22px;
 }
 .story-copy h1 {
@@ -190,7 +190,7 @@
   flex-wrap: wrap;
 }
 .story-signature {
-  color: #686868;
+  color: #555555;
   font-size: 17px;
   font-style: italic;
   margin-top: 36px;
@@ -295,9 +295,15 @@
   stroke-linecap: round;
 }
 .story-canvas .story-edge-active .react-flow__edge-path {
-  stroke: #eb058c !important;
+  stroke: #c70073 !important;
   filter: drop-shadow(0 0 5px #eb058c30);
   stroke-width: 2.5;
+}
+.story-canvas .react-flow__attribution a {
+  color: #515151;
+}
+.potok-landing .studio-closing :focus-visible {
+  outline-color: #fff;
 }
 .story-canvas .react-flow__attribution {
   background: #ffffff;
@@ -331,7 +337,7 @@
   left: 12%;
   top: 4%;
   font-style: italic;
-  color: #777777;
+  color: #626262;
   transform: rotate(-8deg);
   font-size: 14px;
   pointer-events: none;
@@ -416,7 +422,7 @@
   min-height: 48px;
 }
 .story-answers button:hover {
-  border-color: #eb058c;
+  border-color: #c70073;
   background: #fce7f3;
 }
 .story-reset {
@@ -443,12 +449,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #666666;
+  color: #555555;
   font-size: 12px;
   padding: 8px 0;
 }
 .story-chapters button[aria-current] {
-  color: #eb058c;
+  color: #a70768;
 }
 .story-step-dot {
   width: 12px;
@@ -457,14 +463,14 @@
   border-radius: 50%;
 }
 [aria-current] .story-step-dot {
-  background: #eb058c;
+  background: #c70073;
   box-shadow:
     0 0 0 4px #eb058c20,
     0 0 16px #eb058c40;
 }
 .story-scroll-hint {
   margin-left: auto;
-  color: #666666;
+  color: #555555;
   font-size: 12px;
 }
 .potok-content {
@@ -502,7 +508,7 @@
   border-radius: 16px;
 }
 .potok-content footer {
-  background: #eb058c;
+  background: #c70073;
   border-color: #ffffff40;
 }
 .potok-seo {
@@ -754,7 +760,7 @@
   box-shadow: none;
 }
 .story-canvas .node-description > .text-sm > .relative.mb-4 > .absolute {
-  background: #eb058c;
+  background: #c70073;
 }
 .story-canvas .node-description .text-slate-800 {
   color: #383838;
@@ -773,7 +779,7 @@
 }
 .potok-content .text-transparent.bg-clip-text {
   background-image: none;
-  color: #eb058c;
+  color: #c70073;
 }
 .potok-content :is(.text-amber-800, .text-amber-700, .text-amber-800\/70) {
   color: #bd0875;
@@ -805,14 +811,13 @@
 .story-canvas .node-icon{background:white;color:#bd0875}
 .story-canvas .node-card h3{color:white}
 .story-canvas .node-description .text-white{color:white}
-.story-canvas .story-edge-active .react-flow__edge-path{stroke:#eb058c!important}
+.story-canvas .story-edge-active .react-flow__edge-path{stroke:#c70073!important}
 .story-canvas .react-flow__minimap{background:#f5f5f5}
-.story-chapters button[aria-current]{color:#bd0875}
-.potok-content footer{background:#eb058c;color:white}
+.potok-content footer{background:#c70073;color:white}
 .potok-content footer :is(a,p,span,h3,.text-stone-950,.text-stone-600,.text-stone-500){color:white}
 .potok-content .text-transparent.bg-clip-text{color:#d0007a}
 .potok-content :is(.text-amber-800,.text-amber-700,.text-amber-800\/70){color:#bd0875}
 .potok-content #pricing .bg-white{background:white;color:#383838}
 .potok-content #pricing .text-white\/50{color:#666666}
-.potok-content #pricing button{background:#eb058c;color:white}
-.story-answers button:hover{border-color:#eb058c}
+.potok-content #pricing button{background:#c70073;color:white}
+.story-answers button:hover{border-color:#c70073}

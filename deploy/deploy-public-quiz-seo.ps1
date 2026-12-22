@@ -1,26 +1,61 @@
 # Deploy the isolated read-only renderer; never replace the application API.
-param([string]$Yc = 'yc', [string]$SourceFunction = 'potok-api-quizzes')
+param(
+  [string]$Yc = 'yc',
+  [string]$SourceFunction = 'potok-api-quizzes',
+  [switch]$IncludeCleanup,
+  [switch]$CleanupOnly
+)
 $ErrorActionPreference = 'Stop'
-function Invoke-YcJson([string[]]$Arguments) {
-  $result = & $Yc @Arguments --format json
-  if ($LASTEXITCODE -ne 0) { throw "Yandex CLI failed: $($Arguments[0..2] -join ' ')" }
-  return ($result | ConvertFrom-Json)
+. (Join-Path $PSScriptRoot 'yc-functions.ps1')
+if ($CleanupOnly -and $IncludeCleanup) { throw 'Choose only one cleanup mode' }
+
+function Write-ReleaseRecord([string]$Line) {
+  Write-Host $Line
+  if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $Line }
 }
-$versions = Invoke-YcJson @('serverless','function','version','list','--function-name',$SourceFunction,'--limit','1')
-$source = Invoke-YcJson @('serverless','function','version','get',$versions[0].id)
+
+$source = Get-CurrentVersion $SourceFunction
+$secretArgs = @(Get-DatabaseBindingArgs $source)
 $functions = Invoke-YcJson @('serverless','function','list')
-$function = $functions | Where-Object name -eq 'potok-public-quiz-seo'
-if (!$function) { $function = Invoke-YcJson @('serverless','function','create','--name','potok-public-quiz-seo') }
-$bundle = Join-Path $PSScriptRoot '../yc-functions/dist/public-quiz-seo/index.js'
-if (!(Test-Path -LiteralPath $bundle)) { throw 'Run npm --prefix yc-functions run build:seo first' }
-$zip = Join-Path $PSScriptRoot '../yc-functions/dist/public-quiz-seo.zip'
-Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
-$versionArgs = @('serverless','function','version','create','--function-id',$function.id,'--runtime','nodejs22','--entrypoint','index.handler','--memory','256m','--execution-timeout','20s','--service-account-id',$source.service_account_id,'--source-path',$zip)
-foreach ($binding in $source.secrets | Where-Object environment_variable -like 'PG_*') {
-  $versionArgs += @('--secret', "environment-variable=$($binding.environment_variable),id=$($binding.id),version-id=$($binding.version_id),key=$($binding.key)")
+
+function Publish-DatabaseFunction([string]$Name, [string]$BuildName, [string]$Timeout) {
+  $bundle = Join-Path $PSScriptRoot "../yc-functions/dist/$BuildName/index.js"
+  if (!(Test-Path -LiteralPath $bundle)) { throw "Missing built function $BuildName" }
+  $target = $functions | Where-Object name -eq $Name
+  if (@($target).Count -gt 1) { throw "Ambiguous function $Name" }
+  $network = $source.connectivity.network_id
+  $account = $source.service_account_id
+  if ($target) {
+    $prior = Get-CurrentVersion $Name
+    Write-ReleaseRecord "Previous $Name version $($prior.id)"
+    if ($prior.connectivity.network_id) { $network = $prior.connectivity.network_id }
+    if ($prior.service_account_id) { $account = $prior.service_account_id }
+  } elseif ($BuildName -eq 'cron-cleanup') {
+    if ($CleanupOnly) { throw 'No potok-cron-cleanup function' }
+    Write-Warning 'No potok-cron-cleanup function. Check the scheduled trigger and backups manually.'
+    return
+  } else {
+    $target = Invoke-YcJson @('serverless','function','create','--name',$Name)
+  }
+  $zip = Join-Path $PSScriptRoot "../yc-functions/dist/$BuildName.zip"
+  Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
+  $versionArgs = @('serverless','function','version','create','--function-id',$target.id,
+    '--runtime','nodejs22','--entrypoint','index.handler','--memory','256m',
+    '--execution-timeout',$Timeout,'--service-account-id',$account,'--source-path',$zip)
+  $versionArgs += $secretArgs
+  if ($network) { $versionArgs += @('--network-id', $network) }
+  $version = Invoke-YcJson $versionArgs
+  if (!$version.id) { throw "No version ID returned for $Name" }
+  Write-ReleaseRecord "New $Name version $($version.id)"
+  return $target
 }
-if ($source.connectivity.network_id) { $versionArgs += @('--network-id', $source.connectivity.network_id) }
-$version = Invoke-YcJson $versionArgs
+
+if ($CleanupOnly) {
+  $null = Publish-DatabaseFunction 'potok-cron-cleanup' 'cron-cleanup' '60s'
+  return
+}
+$function = Publish-DatabaseFunction 'potok-public-quiz-seo' 'public-quiz-seo' '20s'
+if ($IncludeCleanup) { $null = Publish-DatabaseFunction 'potok-cron-cleanup' 'cron-cleanup' '60s' }
 $specPath = Join-Path $PSScriptRoot '../yc-functions/dist/public-seo-gateway.yaml'
 $spec = @"
 openapi: 3.0.0
@@ -59,7 +94,8 @@ paths:
 [IO.File]::WriteAllText($specPath, $spec)
 $gateways = Invoke-YcJson @('serverless','api-gateway','list')
 $gateway = $gateways | Where-Object name -eq 'potok-public-quiz-seo'
+if (@($gateway).Count -gt 1) { throw 'Ambiguous SEO gateway' }
 $action = if ($gateway) { 'update' } else { 'create' }
 $gateway = Invoke-YcJson @('serverless','api-gateway',$action,'--name','potok-public-quiz-seo','--spec',$specPath)
-Write-Output "Renderer version: $($version.id)"
-Write-Output "Gateway: https://$($gateway.domain)/quizzes/"
+if (!$gateway.domain) { throw 'SEO gateway missing domain' }
+Write-ReleaseRecord "Gateway: https://$($gateway.domain)/quizzes/index.html"

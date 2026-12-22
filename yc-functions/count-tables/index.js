@@ -1,3 +1,4 @@
+const { postgresSsl } = require('../_shared/postgres-ssl.cjs');
 const { Client } = require('pg');
 
 const TABLES = [
@@ -21,9 +22,7 @@ module.exports.handler = async () => {
     database: process.env.PG_DATABASE,
     user: process.env.PG_USER,
     password: process.env.PG_PASSWORD,
-    ssl: process.env.PG_CA_CERT
-      ? { rejectUnauthorized: true, ca: process.env.PG_CA_CERT }
-      : { rejectUnauthorized: false },
+    ssl: postgresSsl(process.env),
   });
   await client.connect();
   try {

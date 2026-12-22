@@ -1,4 +1,5 @@
-import type { QuizState } from './types';
+import { applyBranchEffects, nextScore } from './branchRules.js';
+import type { QuizState, QuizEdge } from './types';
 import { MAX_PATH_LENGTH } from './constants';
 import { stopGlobalTimer } from './globalTimer';
 
@@ -10,7 +11,7 @@ export function createInitialState(): QuizState {
   return {
     currentNodeId: null,
     score: 0,
-    variables: {},
+    variables: Object.create(null),
     startTime: performance.now(),
     path: [],
     visitedInteractiveNodes: new Set(),
@@ -34,23 +35,8 @@ export function resetState(): void {
 // ===== Score =====
 
 export function updateScore(operation: string, value: number): void {
-  const prev = state.score;
-  const v = isNaN(value) ? 0 : value;
-
-  switch (operation) {
-    case 'add': state.score += v; break;
-    case 'subtract': state.score -= v; break;
-    case 'multiply': state.score *= v; break;
-    case 'set': state.score = v; break;
-    default: state.score += v;
-  }
-
-  // Guards
-  state.score = Math.max(0, Math.min(state.score, 1_000_000));
-  state.score = Math.round(state.score);
+  state.score = nextScore(state.score, operation, value);
   notifyPreviewState();
-
-  console.debug('[Quiz] Score:', prev, '→', state.score, `(${operation} ${v})`);
 }
 
 // ===== Variables =====
@@ -100,6 +86,13 @@ export function pushPath(nodeId: string): void {
   }
 }
 
+export function applyEdgeEffects(edge: QuizEdge): void {
+  const last = state.path[state.path.length - 1];
+  if (last && last.nodeId === edge.source && edge.id) last.edgeId = edge.id;
+  applyBranchEffects(edge, state);
+  notifyPreviewState();
+}
+
 export function markVisited(nodeId: string): void {
   state.visitedInteractiveNodes.add(nodeId);
 }
@@ -124,7 +117,7 @@ export function getTimeSince(startTime: number): number {
 }
 
 let previewQueued = false;
-export function notifyPreviewState(): void {
+function notifyPreviewState(): void {
  if (typeof window === 'undefined' || !window.quizData?.preview || window.parent === window || previewQueued) return;
  previewQueued = true;
  queueMicrotask(() => {

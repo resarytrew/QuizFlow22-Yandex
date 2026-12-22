@@ -4,6 +4,7 @@ Disallow: /dashboard/
 Disallow: /billing/
 Disallow: /admin/
 Disallow: /settings/
+# /play.html remains crawlable so its noindex directive can be read.
 Disallow: /play/
 Disallow: /__quiz_engine.js
 

@@ -1,3 +1,4 @@
+import { getUserInitial } from './getUserInitial';
 import { Link } from '@tanstack/react-router';
 import type { RefObject } from 'react';
 
@@ -10,10 +11,6 @@ interface HeaderUserMenuProps {
   onDashboard: () => void;
   onSupport: () => void;
   onSignOut: () => void;
-}
-
-export function getUserInitial(email?: string): string {
-  return email?.charAt(0).toUpperCase() || 'U';
 }
 
 export function HeaderUserMenu({

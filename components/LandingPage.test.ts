@@ -8,7 +8,7 @@ import {
   getFeaturedPreviewNodes,
   LANDING_NAV_ITEMS,
   requiresAuthForFullQuiz,
-} from './LandingPage';
+} from './landing/featured';
 
 function makeQuiz(quizData: Record<string, unknown>): PublicQuiz {
   return {
@@ -70,6 +70,14 @@ describe('featured quiz card presentation', () => {
     });
 
     expect(getFeaturedQuizCover(quiz)).toBe('https://example.com/node.jpg');
+  });
+
+  it('keeps incomplete summaries usable with a local fallback', () => {
+    const quiz = makeQuiz({description: {}, passport:{scenarioDescription: 4},
+      cover_image_url: 2, nodes: [null, {data:{imageUrl: [], question:'Вопрос'}}]});
+    expect(getFeaturedQuizCover(quiz)).toMatch(/^\/assets\/landing\/.+\.webp$/);
+    expect(getFeaturedQuizDescription(quiz)).toBe('Вопрос');
+    expect(formatFeaturedQuizDate('unknown')).toBe('');
   });
 
   it('formats the publication date like the reference cards', () => {

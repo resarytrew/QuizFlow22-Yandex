@@ -49,7 +49,7 @@
 .studio-feature-number {
   font-size: 12px;
   padding-top: 7px;
-  color: #777;
+  color: #626262;
 }
 .studio-feature-options strong {
   font-size: 23px;
@@ -190,11 +190,11 @@
   padding: 0 0 18px;
   border-bottom: 3px solid transparent;
   margin-bottom: -2px;
-  color: #777;
+  color: #626262;
 }
 .studio-scenario-tabs button[aria-pressed="true"] {
   color: #bd0875;
-  border-color: #eb058c;
+  border-color: #c70073;
 }
 .studio-scenario-stage {
   display: grid;
@@ -214,7 +214,7 @@
 .studio-scenario-stage figcaption {
   font-size: 13px;
   margin-top: 14px;
-  color: #777;
+  color: #626262;
 }
 .studio-scenario-copy h3 {
   font-size: clamp(30px, 3vw, 42px);
@@ -288,7 +288,7 @@
   font-size: 54px;
   font-weight: 500;
   letter-spacing: -0.06em;
-  color: #c7c7c7;
+  color: #737373;
 }
 .studio-process-list h3 {
   font-size: 27px;
@@ -358,7 +358,7 @@
   display: block;
   font-size: 11px;
   font-weight: 400;
-  color: #777;
+  color: #626262;
   margin-top: 7px;
 }
 .studio-author-intro {
@@ -391,7 +391,7 @@
   margin-top: 15px;
 }
 .potok-content .studio-closing {
-  background: #eb058c;
+  background: #c70073;
   color: white;
   overflow: hidden;
   position: relative;
@@ -431,7 +431,7 @@
   font-weight: 750;
   line-height: 1;
   letter-spacing: -0.07em;
-  color: #ffffff12;
+  color: #ffdaeb;
   pointer-events: none;
 }
 .potok-content footer.studio-footer {
@@ -488,7 +488,7 @@
 }
 .studio-footer .studio-legal {
   font-size: 10px;
-  color: #777;
+  color: #626262;
 }
 /* Published projects keep their existing player; only the gallery presentation changes. */
 .potok-content #templates {
@@ -597,7 +597,7 @@
   background: #fff;
 }
 .potok-content #pricing .grid > div:nth-child(2) {
-  border: 2px solid #eb058c;
+  border: 2px solid #c70073;
 }
 .potok-content #pricing button {
   border-radius: 7px;
@@ -829,7 +829,7 @@
 }
 .studio-plan-caption {
   font-size: 12px;
-  color: #777;
+  color: #626262;
   margin-bottom: 24px;
 }
 .studio-plan h3 {
@@ -899,7 +899,7 @@
 .studio-pricing-foot p {
   font-size: 12px;
   line-height: 1.7;
-  color: #777;
+  color: #626262;
   max-width: 620px;
 }
 .potok-content #pricing .studio-pricing-foot button {

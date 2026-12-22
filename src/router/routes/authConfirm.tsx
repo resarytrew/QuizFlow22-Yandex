@@ -1,12 +1,12 @@
 import { createRoute, lazyRouteComponent } from '@tanstack/react-router';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import { Route as rootRoute } from './root';
 
 export const authConfirmSearchSchema = z.object({
-  status: z.literal('success').optional(),
-  link: z.literal('required').optional(),
-  email: z.string().optional(),
-  error: z.string().optional(),
+  status: z.optional(z.literal('success')),
+  link: z.optional(z.literal('required')),
+  email: z.optional(z.string()),
+  error: z.optional(z.string()),
 });
 
 export const Route = createRoute({

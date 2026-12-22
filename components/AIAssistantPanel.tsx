@@ -4,7 +4,7 @@ import { selectPrimarySelectedNode, useCanvasStore } from '../store/useCanvasSto
 import { useUIStore } from '../store/useUIStore';
 import { useAIStore, type AISuggestion } from '../store/useAIStore';
 import toast from 'react-hot-toast';
-import { callOpenRouter, AI_MODEL, extractJsonArray } from '../services/openRouterClient';
+import { callOpenRouter, AI_MODEL_TEXT, extractJsonArray } from '../services/openRouterClient';
 import { CustomNodeType, NodeData } from '../types';
 import type { Node } from 'reactflow';
 
@@ -124,7 +124,7 @@ ${JSON.stringify({ type: selectedNode.type, data: selectedNodeData })}
     }
 ]`;
             
-            const responseText = await callOpenRouter(AI_MODEL, prompt, true);
+            const responseText = await callOpenRouter(AI_MODEL_TEXT, prompt, true);
             const jsonText = extractJsonArray(responseText);
 
             if (!jsonText) throw new Error("Ответ AI не содержит валидный JSON массив.");

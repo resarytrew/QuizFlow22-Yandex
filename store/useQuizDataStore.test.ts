@@ -89,7 +89,8 @@ it('fetches the full source before copying a gallery summary',async()=>{
  const create=vi.spyOn(api,'createQuiz').mockResolvedValue({...full,id:'copy'} as Awaited<ReturnType<typeof api.createQuiz>>);
  try{
   await useQuizDataStore.getState().cloneAndEditPublicQuiz({id:'source',name:'Source',is_summary:true,quiz_data:{nodes:[],edges:[]}} as unknown as PublicQuiz);
-  expect(get).toHaveBeenCalledWith('source');
+  expect(get).toHaveBeenCalledOnce();
+  expect(get).toHaveBeenCalledWith('source', 'player');
   expect(create).toHaveBeenCalledWith(expect.objectContaining({quiz_data:full.quiz_data,visibility:'private'}));
  }finally{auth.mockRestore();get.mockRestore();create.mockRestore();}
 });
@@ -100,4 +101,36 @@ it('keeps pending public quizzes unpublished in the user list', async () => {
   expect(createQuizSummary({ ...row, moderation_status: 'unreviewed' }).is_published).toBe(false);
   expect(createQuizSummary({ ...row, moderation_status: 'approved' }).is_published).toBe(true);
   expect(createQuizSummary(row).is_published).toBe(false);
+});
+
+it.each(['read', 'write'])('ignores a late gallery %s after leaving the page', async phase => {
+  const controller = new AbortController();
+  const auth = vi.spyOn(useAuthStore, 'getState').mockReturnValue({
+    ...useAuthStore.getState(), session: {user: {id: 'author'}},
+  } as ReturnType<typeof useAuthStore.getState>);
+  const source = {
+    id: 'source', name: 'Original', quiz_data: buildCurrentQuizData(),
+    visibility: 'public' as const, is_favorite: false, created_at: '', updated_at: '', published_at: '',
+  };
+  const read = vi.spyOn(api, 'getQuiz').mockImplementation(async () => {
+    if (phase === 'read') controller.abort();
+    return source;
+  });
+  const write = vi.spyOn(api, 'createQuiz').mockImplementation(async () => {
+    controller.abort();
+    return {...source, id: 'late-copy', visibility: 'private'};
+  });
+  try {
+    const before = useQuizDataStore.getState();
+    const id = await before.cloneAndEditPublicQuiz(
+      {...source, is_summary: true}, controller.signal,
+    );
+    expect(id).toBeNull();
+    expect(write).toHaveBeenCalledTimes(phase === 'read' ? 0 : 1);
+    expect(useQuizDataStore.getState()).toBe(before);
+  } finally {
+    auth.mockRestore();
+    read.mockRestore();
+    write.mockRestore();
+  }
 });

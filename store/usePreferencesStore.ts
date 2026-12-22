@@ -236,11 +236,3 @@ export const usePreferencesStore = create<PreferencesState>()(
     },
   ),
 );
-
-export const useBoardPreferences = () =>
-  usePreferencesStore((s) => ({
-    backgroundColor: s.preferences.boardBackgroundColor,
-    pattern: s.preferences.boardPattern,
-    lineColor: s.preferences.boardLineColor,
-    lineWidth: s.preferences.boardLineWidth,
-  }));

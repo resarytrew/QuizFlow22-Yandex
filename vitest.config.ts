@@ -1,18 +1,4 @@
-// vitest.config.ts
-//
-// Vitest config for the P0 tests-infrastructure sprint. Scope:
-//   - jsdom environment (DOM globals for any utils that touch window/document)
-//   - `src/**`, `utils/**`, `services/**`, `store/**`, `hooks/**` are
-//     included so frontend-side helpers get coverage. React
-//     components under `components/**` are intentionally NOT
-//     included in P0 — adding @testing-library/react here would
-//     pull in a heavy runtime + the components have their own
-//     shape. Phase 5 follow-up will revisit.
-//   - `coverage/` excluded from git via .gitignore.
-//
-// Run with: `npm test` (CI), `npm run test:watch` (dev), or
-// `npm run test:ui` (browser UI). Coverage: `npm run test:coverage`.
-
+// Unit tests, source-only coverage. Server and integration tests run separately.
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
 
@@ -38,8 +24,15 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'v8',
+      thresholds: { lines: 23, statements: 23, functions: 50, branches: 69 },
       reporter: ['text', 'html', 'json-summary'],
+      include: [
+        '{components,store,services,src,utils,hooks,data,seo}/**/*.{ts,tsx,js}',
+        'index.tsx', 'play.ts', 'types.ts',
+      ],
       exclude: [
+        '**/*.d.ts',
+        '**/__tests__/**',
         'node_modules',
         'dist',
         'coverage',

@@ -9,29 +9,20 @@ import mathTemplate from './math.ts';
 import historyTemplate from './history.ts';
 import newyearTemplate from './newyear.ts';
 import screenQuizTemplate from './screenQuiz.ts';
-import { QuizTemplateId } from '../../types.ts';
+import { catalog, templateKey, type TemplateKey } from './catalog';
 
-interface TemplateInfo {
-    name: string;
-    template: string;
-}
+// Synchronous registry for scripts and integrations that build HTML in memory.
+export const templates = {
+  default: { ...catalog.default, template: defaultTemplate },
+  ww2: { ...catalog.ww2, template: ww2Template },
+  economic: { ...catalog.economic, template: economicTemplate },
+  yandex: { ...catalog.yandex, template: yandexTemplate },
+  army: { ...catalog.army, template: armyTemplate },
+  science: { ...catalog.science, template: scienceTemplate },
+  math: { ...catalog.math, template: mathTemplate },
+  history: { ...catalog.history, template: historyTemplate },
+  newyear: { ...catalog.newyear, template: newyearTemplate },
+  screenQuiz: { ...catalog.screenQuiz, template: screenQuizTemplate },
+} satisfies Record<TemplateKey, { template: string; engine: string; name: string; load: () => Promise<unknown> }>;
 
-export const templates: Record<string, TemplateInfo> = {
-    default: { name: 'По умолчанию', template: defaultTemplate },
-    ww2: { name: 'Великая Отечественная война', template: ww2Template },
-    economic: { name: 'Экономическая симуляция', template: economicTemplate },
-    yandex: { name: 'Яндекс Учебник', template: yandexTemplate },
-    army: { name: 'Офицеры России', template: armyTemplate },
-    science: { name: 'Виртуальная лаборатория', template: scienceTemplate },
-    math: { name: 'Математический (Math OS)', template: mathTemplate },
-    history: { name: 'Исторический (Иван IV)', template: historyTemplate },
-    newyear: { name: 'Новогодний (Операция НГ)', template: newyearTemplate },
-    screenQuiz: { name: 'Экранная викторина', template: screenQuizTemplate },
-};
-
-export const getTemplateById = (id: QuizTemplateId = 'default'): string => {
-    // FIX: Ensure correct template is returned even if id is undefined.
-    const safeId = id || 'default';
-    const templateConfig = templates[safeId];
-    return templateConfig ? templateConfig.template : templates.default.template;
-};
+export const getTemplateById = (id?: string) => templates[templateKey(id)].template;

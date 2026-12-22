@@ -14,7 +14,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 
 import { DS, ZOOM } from './constants';
-import { edgeTypes } from './FlowEdge';
+import { FlowEdge } from './FlowEdge';
 import { nodeTypes } from './nodeTypes';
 import { LoadingScreen } from './LoadingScreen';
 import { StatusBar } from './StatusBar';
@@ -38,9 +38,11 @@ import { useUIStore } from '../../store/useUIStore';
 import { useEntitlementStore } from '../../store/useEntitlementStore';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { useAppNavigation } from '../../src/router/useAppNavigation';
-import { hasFeature } from '../Paywall';
+import { hasFeature } from '../planFeatures';
 import toast from 'react-hot-toast';
 import { CustomNodeType, type NodeData } from '../../types';
+
+const edgeTypes = { default: FlowEdge };
 
 const DEFAULT_EDGE_OPTIONS = { type: 'default' as const };
 const SNAP_GRID: [number, number] = [16, 16];
@@ -214,6 +216,8 @@ const QuizEditor: React.FC = () => {
     explicitMultiSelectionRef.current = true;
   }, []);
 
+  const { onNodesChange, onEdgesChange, setPreviewMode } = actions;
+  const { setQuickAdd, setNodeMenu, setEdgeMenu } = menus;
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
       if (isCanvasLocked) return;
@@ -222,9 +226,9 @@ const QuizEditor: React.FC = () => {
         if (changeId) return visibleNodeIds.has(changeId);
         return true;
       });
-      if (filtered.length > 0) actions.onNodesChange(filtered);
+      if (filtered.length > 0) onNodesChange(filtered);
     },
-    [actions.onNodesChange, visibleNodeIds, isCanvasLocked],
+    [onNodesChange, visibleNodeIds, isCanvasLocked],
   );
 
   const handleEdgesChange = useCallback(
@@ -235,14 +239,14 @@ const QuizEditor: React.FC = () => {
         if (changeId) return visibleEdgeIds.has(changeId);
         return true;
       });
-      if (filtered.length > 0) actions.onEdgesChange(filtered);
+      if (filtered.length > 0) onEdgesChange(filtered);
     },
-    [actions.onEdgesChange, isCanvasLocked, visibleEdgeIds],
+    [onEdgesChange, isCanvasLocked, visibleEdgeIds],
   );
 
   const handlePreview = useCallback(() => {
-    actions.setPreviewMode(true);
-  }, [actions.setPreviewMode]);
+    setPreviewMode(true);
+  }, [setPreviewMode]);
 
   const handleAIAssistant = useCallback(() => {
     if (isAIAssistantLocked) {
@@ -259,12 +263,12 @@ const QuizEditor: React.FC = () => {
 
   const backgroundConfig = getCanvasBackgroundConfig(showGrid, boardSettings);
 
-  const handleNodeMenuClose = useCallback(() => menus.setNodeMenu(null), [menus.setNodeMenu]);
-  const handleEdgeMenuClose = useCallback(() => menus.setEdgeMenu(null), [menus.setEdgeMenu]);
+  const handleNodeMenuClose = useCallback(() => setNodeMenu(null), [setNodeMenu]);
+  const handleEdgeMenuClose = useCallback(() => setEdgeMenu(null), [setEdgeMenu]);
   const handleQuickAddClose = useCallback(() => {
-    menus.setQuickAdd(null);
+    setQuickAdd(null);
     setConnectingFrom(null);
-  }, [menus.setQuickAdd]);
+  }, [setQuickAdd]);
 
   return (
     <div

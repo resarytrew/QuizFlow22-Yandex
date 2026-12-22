@@ -37,5 +37,5 @@ paths:
           required: true
       x-yc-apigateway-integration:
         type: cloud-functions
-        function_id: d4e5i4hk70go9os35mpv
-        service_account_id: ajetpjs1t60c67arf209
+        function_id: __API_ROUTER_ID__
+        service_account_id: __INVOKER_ID__

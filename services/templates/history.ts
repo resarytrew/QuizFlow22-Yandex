@@ -1,3 +1,4 @@
+import { templateRuntime } from './runtime';
 
 const historyTemplate = `
 <!DOCTYPE html>
@@ -7,9 +8,8 @@ const historyTemplate = `
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Исторический Квиз</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-1C01FBF57751BC7AFA6B1546878C505950A9D7891C777D9B364E17BB4B070C7B45438DA7E8100CF3292F078EDD1B3E83" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js" integrity="sha384-77EBF24347587329A83FC9DDAB6856EC5182E749EA19D5D4120A0E506C5B6E4009C19A8BEE1FA328DD061A09FD8450D2" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"></script>
+    <script async src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-HAH79XdRvHr6axVGh4xQWVCp14kcd32bNk4Xu0sHDHtFQ42n6BAM8ykvB47dGz6D" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=Ruslan+Display&family=Playfair+Display:wght@400;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -618,6 +618,7 @@ const historyTemplate = `
 
     <script>
         const quizData = %%QUIZ_DATA_INJECTION%%;
+    ${templateRuntime}
 
         // Global lock state tracker
         let currentVideoLockState = {
@@ -646,7 +647,6 @@ const historyTemplate = `
                 nodeTimerInterval: null
             },
             nodes: new Map(),
-            resultsApiBase: '',
             timerInterval: null,
             bgAudio: null,
             bgWasPlayingBeforeVideo: false,
@@ -677,7 +677,6 @@ const historyTemplate = `
                     // Initial Avatar (Random medieval style)
                     document.getElementById('player-avatar').innerHTML = '🛡️';
 
-                    this.resultsApiBase = (quizData.apiBaseUrl || '').replace(/\/$/, '');
 
                     // Generate Session ID
                     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -985,6 +984,7 @@ const historyTemplate = `
                     pct = Math.round((visitedCount / totalNodes) * 100);
                     pct = Math.min(pct, 100);
                 }
+                pct = this.nodes.get(this.state.currentNodeId)?.type === 'resultNode' ? 100 : Math.min(99, pct);
                 const repDisplay = document.getElementById('rep-display');
                 if (repDisplay) repDisplay.innerText = \`\${pct}%\`;
                 
@@ -1047,39 +1047,6 @@ const historyTemplate = `
                 });
             },
 
-            async saveResults(finalNodeTitle) {
-                if (!this.resultsApiBase || !quizData.quizId || this.state.isResultSaved) return;
-                try {
-                    const participantName = this.state.variables.username || this.state.variables.playerName || 'Игрок';
-                    
-                    const payload = {
-                        quiz_id: quizData.quizId,
-                        session_id: this.state.sessionId,
-                        score: this.state.score,
-                        final_node_title: finalNodeTitle,
-                        participant_name: participantName,
-                        results_data: { 
-                            variables: this.state.variables, 
-                            achievements: this.state.achievements 
-                        },
-                        path_data: this.state.pathData
-                    };
-
-                    const response = await fetch(this.resultsApiBase + '/results', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload),
-                        keepalive: true
-                    });
-
-                    if (!response.ok) {
-                         console.error('Save error:', response.status);
-                         return;
-                    }
-                    this.state.isResultSaved = true;
-                } catch (err) { console.error(err); }
-            },
-
             processText(text) {
                 if (!text) return '';
                 // Variable interpolation
@@ -1108,11 +1075,8 @@ const historyTemplate = `
             },
 
             goToNext(sourceId, handleId = null) {
-                const edge = quizData.edges.find(e => e.source === sourceId && (!handleId || e.sourceHandle === handleId));
-                const fallback = quizData.edges.find(e => e.source === sourceId);
-                const targetId = edge ? edge.target : (fallback ? fallback.target : null);
-                
-                if (targetId) this.processNode(targetId);
+                const edge = quizBranch(sourceId, handleId);
+                if (edge) this.processNode(advanceQuizEdge(edge));
             },
 
             openLightbox(src) {
@@ -1192,8 +1156,8 @@ const historyTemplate = `
                           this.playSound('error'); // Timeout sound
                           // Logic for timeout edge
                           const timeoutEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'timeout');
-                          const defaultEdge = quizData.edges.find(e => e.source === node.id);
-                          const nextId = timeoutEdge ? timeoutEdge.target : (defaultEdge ? defaultEdge.target : null);
+                          const defaultEdge = quizData.edges.find(e => e.source === node.id && (!e.sourceHandle || e.sourceHandle === 'default'));
+                          const nextId = advanceQuizEdge(timeoutEdge || defaultEdge);
                           
                           if (nextId) this.processNode(nextId);
                      }, node.data.timer * 1000);
@@ -1244,10 +1208,7 @@ const historyTemplate = `
                  let nextId = null;
                  
                  if (type === 'scoreNode') {
-                     const val = parseInt(data.value || 0);
-                     if(data.operation === 'add') this.state.score += val;
-                     else if(data.operation === 'subtract') this.state.score -= val;
-                     else this.state.score = val;
+                     this.state.score = nextScore(this.state.score, data.operation ?? 'set', data.value);
                  } else if (type === 'variableNode') {
                      const v = data.variableName; const val = data.value;
                      if(!this.state.variables[v]) this.state.variables[v] = 0;
@@ -1265,25 +1226,13 @@ const historyTemplate = `
                      if(!this.state.achievements.includes(data.title)) {
                          this.state.achievements.push(data.title);
                          this.playSound('achievement');
-                         confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 }, colors: ['#d4af37'] });
+                         window.confetti?.({ particleCount: 50, spread: 60, origin: { y: 0.7 }, colors: ['#d4af37'] });
                      }
                  } else if (type === 'conditionNode') {
-                     const curr = this.state.variables[data.variable] ?? this.state.score;
-                     const target = data.value;
-                     let res = false;
-                     // Simple comparison (can extend)
-                     if(data.operator === 'eq') res = curr == target;
-                     else if(data.operator === 'neq') res = curr != target;
-                     else if(data.operator === 'gt') res = parseFloat(curr) > parseFloat(target);
-                     else if(data.operator === 'lt') res = parseFloat(curr) < parseFloat(target);
-                     else if(data.operator === 'gte') res = parseFloat(curr) >= parseFloat(target);
-                     else if(data.operator === 'lte') res = parseFloat(curr) <= parseFloat(target);
-                     else if(data.operator === 'contains') res = String(curr).includes(String(target));
-
-                     const tEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'true');
-                     const fEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'false');
-                     if(res && tEdge) nextId = tEdge.target; else if(!res && fEdge) nextId = fEdge.target;
-                     if(nextId) { this.processNode(nextId); return; }
+                     const res = evaluateCondition(data, this.state);
+                     const branch = quizBranch(node.id, res ? 'true' : 'false');
+                     if (branch) this.processNode(advanceQuizEdge(branch));
+                     return;
                  } else if (type === 'goToNode') {
                      if(data.targetNodeId) nextId = data.targetNodeId;
                  } else if (type === 'formulaNode') {
@@ -1321,20 +1270,22 @@ const historyTemplate = `
                             this.state.variables[data.levelVar] = bestRule.level;
                             this.state.variables[data.nameVar] = bestRule.name;
                             // Visual Cue for level up
-                            confetti({ particleCount: 30, spread: 50, origin: { y: 0.8 }, colors: ['#ffd700'] });
+                            window.confetti?.({ particleCount: 30, spread: 50, origin: { y: 0.8 }, colors: ['#ffd700'] });
                             this.playSound('achievement');
                         } else if (!data.lockDegrade && bestRule.level < currentLevel) {
                             this.state.variables[data.levelVar] = bestRule.level;
                             this.state.variables[data.nameVar] = bestRule.name;
                         }
                     }
-                    const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-                    if(edge) nextId = edge.target;
+                    const edge = quizBranch(node.id, handle);
+                    if (!edge) return;
+                    nextId = advanceQuizEdge(edge);
                  }
 
                  if(!nextId) {
                      const edge = quizData.edges.find(e => e.source === node.id);
-                     if(edge) nextId = edge.target;
+                     if (!edge) return;
+                    nextId = advanceQuizEdge(edge);
                  }
                  if(nextId) this.processNode(nextId);
             },
@@ -1439,7 +1390,7 @@ const historyTemplate = `
                     answerBtn.onclick = () => {
                         if(selectedId) {
                             this.playSound('click');
-                            this.goToNext(node.id, selectedId);
+                            if (quizBranch(node.id, selectedId)) this.goToNext(node.id, selectedId);
                         }
                     };
 
@@ -1488,9 +1439,8 @@ const historyTemplate = `
                      });
                      
                      this.createButton(controls, node.data.buttonText || 'Подтвердить', () => {
-                         const correct = node.data.correctOptions || [];
-                         const isCorrect = correct.length === selected.size && correct.every(id => selected.has(id));
-                         this.goToNext(node.id, isCorrect ? 'correct' : 'incorrect');
+                         const edge = quizMultiBranch(node, selected);
+                         if (edge) this.processNode(advanceQuizEdge(edge));
                      });
 
                 } else if (node.type === 'matchingNode') {
@@ -1579,8 +1529,8 @@ const historyTemplate = `
                              
                              this.playSound(isOk ? 'success' : 'error');
                              const handle = isOk ? 'correct' : 'incorrect';
-                             const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-                             if(edge) this.processNode(edge.target);
+                             const edge = quizBranch(node.id, handle);
+                             if(edge) this.processNode(advanceQuizEdge(edge));
                          };
                          controls.appendChild(btn);
                      };
@@ -1632,24 +1582,23 @@ const historyTemplate = `
                          const isOk = JSON.stringify(current) === JSON.stringify(correct);
                          this.playSound(isOk ? 'success' : 'error');
                          const handle = isOk ? 'correct' : 'incorrect';
-                         const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         const edge = quizBranch(node.id, handle);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      });
 
                 } else if (node.type === 'textInputNode') {
                      const input = document.createElement('input');
                      input.className = 'history-input';
+                     input.setAttribute('aria-label', node.data.question || 'Ваш ответ');
                      input.placeholder = 'Ваш ответ...';
                      controls.appendChild(input);
                      
                      this.createButton(controls, node.data.buttonText || 'Проверить', () => {
-                        const val = input.value.trim().toLowerCase();
-                        const key = (node.data.keyword || '').toLowerCase();
-                        const isOk = val.includes(key);
+                        const isOk = textAnswerMatches(node.data, input.value);
                         this.playSound(isOk ? 'success' : 'error');
                         const handle = isOk ? 'correct' : 'incorrect';
-                        const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle) || quizData.edges.find(e => e.source === node.id);
-                        if(edge) this.processNode(edge.target);
+                        const edge = quizBranch(node.id, handle);
+                        if(edge) this.processNode(advanceQuizEdge(edge));
                      });
 
                 } else if (node.type === 'allocatorNode') {
@@ -1680,7 +1629,7 @@ const historyTemplate = `
                      
                      this.createButton(controls, node.data.buttonText || 'Распределить', () => {
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      });
 
                 } else if (node.type === 'collectInfoNode') {
@@ -1697,7 +1646,7 @@ const historyTemplate = `
                      });
                      this.createButton(controls, node.data.buttonText || 'Далее', () => {
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      });
 
                 } else if (node.type === 'resultNode') {
@@ -1708,7 +1657,7 @@ const historyTemplate = `
                          controls.appendChild(score);
                      }
                      // Save results logic should be called here ideally if not done in executeLogic
-                     this.saveResults(node.data.title || 'Финиш');
+                     saveTemplateResult(this.state, node.data.title);
                      
                      this.createButton(controls, 'Заново', () => location.reload(), '↺');
 
@@ -1716,7 +1665,7 @@ const historyTemplate = `
                      // Default (Info, Feedback)
                      this.createButton(controls, node.data.buttonText || 'Далее', () => {
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      });
                 }
             },

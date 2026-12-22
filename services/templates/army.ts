@@ -1,3 +1,4 @@
+import { templateRuntime } from './runtime';
 
 const armyTemplate = `
 <!DOCTYPE html>
@@ -7,8 +8,8 @@ const armyTemplate = `
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Военно-исторический квиз</title>
     <script src="https://cdn.tailwindcss.com"><\/script>
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-1C01FBF57751BC7AFA6B1546878C505950A9D7891C777D9B364E17BB4B070C7B45438DA7E8100CF3292F078EDD1B3E83" crossorigin="anonymous"><\/script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"><\/script>
+    <script async src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-HAH79XdRvHr6axVGh4xQWVCp14kcd32bNk4Xu0sHDHtFQ42n6BAM8ykvB47dGz6D" crossorigin="anonymous"><\/script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"><\/script>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=Playfair+Display:wght@400;700&family=Old+Standard+TT:wght@400;700&family=Courier+Prime:wght@400;700&family=Ruslan+Display&family=Cinzel:wght@400;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -1509,6 +1510,7 @@ const armyTemplate = `
 
     <script>
         var quizData = %%QUIZ_DATA_INJECTION%%;
+    ${templateRuntime}
 
         var sfx = {
             click: new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'),
@@ -1551,7 +1553,6 @@ const armyTemplate = `
         var game = {
             initialized: false,
             nodes: {},
-            resultsApiBase: '',
             progressionRules: null,
             
             state: { 
@@ -1588,7 +1589,6 @@ const armyTemplate = `
                 lightbox.addEventListener('click', function() { lightbox.style.display = 'none'; });
                 lightboxImage.addEventListener('click', function(event) { event.stopPropagation(); });
                 
-                this.resultsApiBase = (quizData.apiBaseUrl || '').replace(/\/$/, '');
 
                 if (typeof crypto !== 'undefined' && crypto.randomUUID) {
                     this.state.sessionId = crypto.randomUUID();
@@ -1709,6 +1709,7 @@ const armyTemplate = `
                     pct = Math.min(pct, 100);
                 }
 
+                pct = this.nodes[this.state.currentNodeId]?.type === 'resultNode' ? 100 : Math.min(99, pct);
                 progressBar.style.width = pct + '%';
                 progressText.innerText = pct + '%';
             },
@@ -1809,6 +1810,9 @@ const armyTemplate = `
                 this.state.history = [];
                 this.state.unlockedAchievements = [];
                 this.state.isResultSaved = false;
+                this.state.submissionId = globalThis.crypto?.randomUUID?.();
+                this.state.exitRevision = 0;
+                this.state.previousTimeMs = 0;
                 this.state.pathData = [];
                 this.state.currentRank = 'Рядовой';
                 this.state.currentLevel = 0;
@@ -1824,20 +1828,38 @@ const armyTemplate = `
             },
 
             saveState: function() {
-                var save = JSON.parse(JSON.stringify(this.state));
-                localStorage.setItem('army_quiz_save_v2', JSON.stringify(save));
+                if (!quizData.quizId) return;
+                try {
+                    if (this.nodes[this.state.currentNodeId]?.type === 'resultNode') {
+                        sessionStorage.removeItem(this.progressKey());
+                    } else {
+                        sessionStorage.setItem(this.progressKey(), JSON.stringify({
+                            ...this.state, previousTimeMs: templateElapsedMs(this.state)
+                        }));
+                    }
+                } catch (err) { console.warn('Progress storage unavailable', err); }
+            },
+
+            progressKey: function() {
+                return 'army_quiz_v3:' + quizData.quizId;
             },
 
             loadState: function() {
-                var saveStr = localStorage.getItem('army_quiz_save_v2');
-                if(!saveStr) return false;
+                if (!quizData.quizId) return false;
                 try {
+                    var saveStr = sessionStorage.getItem(this.progressKey());
+                    if (!saveStr) return false;
                     var save = JSON.parse(saveStr);
-                    if (!save.currentNodeId || !this.nodes[save.currentNodeId]) return false;
+                    if (!save.currentNodeId || !this.nodes[save.currentNodeId] ||
+                        this.nodes[save.currentNodeId].type === 'resultNode' || !Array.isArray(save.pathData)) return false;
                     this.state = save;
+                    this.state.exitRevision = (Number.isSafeInteger(save.exitRevision) ? save.exitRevision : 0) + 1;
+                    // Persist the revision even when the user leaves the same
+                    // question twice without navigating to another node.
+                    this.saveState();
                     if (!this.state.visitedInteractiveNodes) this.state.visitedInteractiveNodes = {};
                     return true;
-                } catch(e) { return false; }
+                } catch(err) { console.warn('Could not resume quiz', err); return false; }
             },
 
             trackPath: function(node, details) {
@@ -1849,39 +1871,6 @@ const armyTemplate = `
                     timestamp: new Date().toISOString(),
                     details: details
                 });
-            },
-
-            saveResults: function(finalNodeTitle) {
-                var self = this;
-                if (!this.resultsApiBase || !quizData.quizId || this.state.isResultSaved) return;
-                
-                var participantName = this.state.variables.playerName || this.state.variables.name || 'Курсант';
-                var payload = {
-                    quiz_id: quizData.quizId,
-                    session_id: this.state.sessionId,
-                    score: this.state.score,
-                    final_node_title: finalNodeTitle,
-                    participant_name: participantName,
-                    results_data: { 
-                        variables: this.state.variables, 
-                        achievements: this.state.unlockedAchievements,
-                        finalRank: this.state.currentRank
-                    },
-                    path_data: this.state.pathData
-                };
-
-                fetch(this.resultsApiBase + '/results', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                    keepalive: true
-                }).then(function(res) {
-                    if (!res.ok) {
-                        console.error("Save error:", res.status);
-                    } else {
-                        self.state.isResultSaved = true;
-                    }
-                }).catch(function(err) { console.error("Critical save error:", err); });
             },
 
             playSound: function(type) { 
@@ -1967,7 +1956,7 @@ const armyTemplate = `
                     setTimeout(function() { toast.remove(); }, 500);
                 }, 4000);
                 
-                confetti({ particleCount: 120, spread: 80, origin: { y: 0.65 }, colors: ['#cba353', '#cc0000', '#586c48', '#ffd700'] });
+                window.confetti?.({ particleCount: 120, spread: 80, origin: { y: 0.65 }, colors: ['#cba353', '#cc0000', '#586c48', '#ffd700'] });
             },
 
             showRankUpToast: function(oldRank, newRank) {
@@ -1985,7 +1974,7 @@ const armyTemplate = `
                     setTimeout(function() { toast.remove(); }, 500);
                 }, 4000);
                 
-                confetti({ particleCount: 150, spread: 100, origin: { y: 0.6 }, colors: ['#ffd700', '#cc0000', '#ffffff'] });
+                window.confetti?.({ particleCount: 150, spread: 100, origin: { y: 0.6 }, colors: ['#ffd700', '#cc0000', '#ffffff'] });
             },
 
             processText: function(text) {
@@ -2004,20 +1993,9 @@ const armyTemplate = `
             },
 
             goToNext: function(sourceId, handleId) {
-                var edge = null;
-                var fallbackEdge = null;
-                
-                for (var i = 0; i < quizData.edges.length; i++) {
-                    var e = quizData.edges[i];
-                    if (e.source === sourceId) {
-                        if (!fallbackEdge) fallbackEdge = e;
-                        if (handleId && e.sourceHandle === handleId) { edge = e; break; }
-                        if (!handleId) { edge = e; break; }
-                    }
-                }
-                
-                var targetId = edge ? edge.target : (fallbackEdge ? fallbackEdge.target : null);
-                
+                var edge = quizBranch(sourceId, handleId);
+                if (!edge) return;
+                var targetId = advanceQuizEdge(edge);
                 if(targetId) {
                     this.state.visitedNodes[targetId] = true;
                     var node = this.nodes[targetId];
@@ -2057,10 +2035,7 @@ const armyTemplate = `
                 
                 if (type === 'scoreNode') {
                     var oldScore = this.state.score;
-                    var val = parseInt(data.value || 0);
-                    if(data.operation === 'add') this.state.score += val; 
-                    else if(data.operation === 'subtract') this.state.score -= val; 
-                    else this.state.score = val;
+                    this.state.score = nextScore(this.state.score, data.operation ?? 'set', data.value);
                     
                     // Проверяем повышение в звании
                     var oldRankInfo = this.getRankFromProgression(oldScore);
@@ -2094,23 +2069,9 @@ const armyTemplate = `
                     }
                 } 
                 else if (type === 'conditionNode') {
-                    var checkVal = this.state.variables[data.variable] !== undefined ? this.state.variables[data.variable] : this.state.score;
-                    var targetVal = data.value;
-                    var result = false;
-                    
-                    var numCheck = parseFloat(checkVal);
-                    var numTarget = parseFloat(targetVal);
-                    var isNumeric = !isNaN(numCheck) && !isNaN(numTarget);
-                    
-                    if(data.operator === 'eq') result = checkVal == targetVal;
-                    else if(data.operator === 'neq') result = checkVal != targetVal;
-                    else if(data.operator === 'gt' && isNumeric) result = numCheck > numTarget;
-                    else if(data.operator === 'lt' && isNumeric) result = numCheck < numTarget;
-                    else if(data.operator === 'gte' && isNumeric) result = numCheck >= numTarget;
-                    else if(data.operator === 'lte' && isNumeric) result = numCheck <= numTarget;
-                    else if(data.operator === 'contains') result = String(checkVal).indexOf(String(targetVal)) !== -1;
-                    
-                    this.goToNext(node.id, result ? 'true' : 'false'); 
+                    var result = evaluateCondition(data, this.state);
+                    var selectedEdge = quizBranch(node.id, result ? 'true' : 'false');
+                    if (selectedEdge) this.goToNext(node.id, selectedEdge.sourceHandle || 'default');
                     return;
                 }
                 else if (type === 'formulaNode') {
@@ -2196,26 +2157,10 @@ const armyTemplate = `
                     }
                     
                     // Ищем соответствующий edge
-                    var foundEdge = null;
-                    for (var ei = 0; ei < quizData.edges.length; ei++) {
-                        if (quizData.edges[ei].source === node.id && quizData.edges[ei].sourceHandle === handleToUse) {
-                            foundEdge = quizData.edges[ei];
-                            break;
-                        }
-                    }
-                    
-                    if (!foundEdge) {
-                        for (var ej = 0; ej < quizData.edges.length; ej++) {
-                            if (quizData.edges[ej].source === node.id) {
-                                foundEdge = quizData.edges[ej];
-                                break;
-                            }
-                        }
-                    }
-                    
+                    var foundEdge = quizBranch(node.id, handleToUse);
                     if (foundEdge) {
                         this.state.visitedNodes[foundEdge.target] = true;
-                        this.processNode(this.nodes[foundEdge.target]);
+                        this.processNode(this.nodes[advanceQuizEdge(foundEdge)]);
                     }
                     return;
                 }
@@ -2245,15 +2190,8 @@ const armyTemplate = `
                 
                 // ===== RESULT NODE =====
                 if (node.type === 'resultNode') {
-                    for (var i = 0; i < quizData.nodes.length; i++) {
-                        var n = quizData.nodes[i];
-                        var interactiveTypes = ['questionNode', 'multipleChoiceNode', 'matchingNode', 'timelineNode', 'textInputNode', 'collectInfoNode', 'allocatorNode'];
-                        if (interactiveTypes.indexOf(n.type) !== -1) {
-                            this.state.visitedInteractiveNodes[n.id] = true;
-                        }
-                    }
                     this.updateProgressBar();
-                    
+
                     var rankInfo = this.getRankFromProgression(this.state.score);
                     
                     titleEl.innerText = ""; 
@@ -2270,12 +2208,12 @@ const armyTemplate = `
                     var btn = document.createElement('button'); 
                     btn.className = 'military-btn red w-full mt-4'; 
                     btn.innerText = 'Завершить службу';
-                    btn.onclick = function() { localStorage.removeItem('army_quiz_save_v2'); location.reload(); };
+                    btn.onclick = function() { location.reload(); };
                     areaEl.appendChild(btn); 
                      
-                    this.saveResults(data.title);
+                    saveTemplateResult(this.state, data.title);
                     this.playSound('success'); 
-                    confetti({ particleCount: 200, spread: 100, origin: { y: 0.55 }, colors: ['#cba353', '#cc0000', '#ffd700', '#586c48'] });
+                    window.confetti?.({ particleCount: 200, spread: 100, origin: { y: 0.55 }, colors: ['#cba353', '#cc0000', '#ffd700', '#586c48'] });
                     return;
                 }
 
@@ -2410,7 +2348,8 @@ const armyTemplate = `
                                     }
                                     self.playSound('click');
                                 } else {
-                                    self.playSound('click'); 
+                                    if (!quizBranch(node.id, ans.id)) return;
+                                    self.playSound('click');
                                     card.classList.add('selected');
                                     var children = areaEl.querySelectorAll('.option-card');
                                     for (var j = 0; j < children.length; j++) {
@@ -2428,16 +2367,8 @@ const armyTemplate = `
                         confirmBtn.className = 'military-btn w-full mt-4';
                         confirmBtn.innerText = data.buttonText || 'Подтвердить выбор';
                         confirmBtn.onclick = function() {
-                            var correctIds = data.correctOptions || [];
-                            var selectedKeys = Object.keys(selected);
-                            var isCorrect = correctIds.length === selectedKeys.length;
-                            if (isCorrect) {
-                                for (var k = 0; k < correctIds.length; k++) {
-                                    if (!selected[correctIds[k]]) { isCorrect = false; break; }
-                                }
-                            }
-                            self.playSound(isCorrect ? 'success' : 'error');
-                            self.goToNext(node.id, isCorrect ? 'correct' : 'incorrect');
+                            var edge = quizMultiBranch(node, Object.keys(selected), ok => self.playSound(ok ? 'success' : 'error'));
+                            if (edge) self.goToNext(node.id, edge.sourceHandle || 'default');
                         };
                         areaEl.appendChild(confirmBtn);
                     }
@@ -2714,6 +2645,7 @@ const armyTemplate = `
                 else if (node.type === 'textInputNode') {
                     var input = document.createElement('input'); 
                     input.className = 'military-input'; 
+                    input.setAttribute('aria-label', node.data.question || 'Ваш ответ');
                     input.placeholder = 'Введите ответ...';
                     input.style.marginBottom = '15px';
                     areaEl.appendChild(input);
@@ -2722,9 +2654,7 @@ const armyTemplate = `
                     btn.className = 'military-btn w-full'; 
                     btn.innerText = data.buttonText || 'Проверить';
                     btn.onclick = function() {
-                        var val = input.value.trim().toLowerCase(); 
-                        var keyword = (data.keyword || '').toLowerCase();
-                        var isCorrect = val.indexOf(keyword) !== -1; 
+                        const isCorrect = textAnswerMatches(data, input.value);
                         self.playSound(isCorrect ? 'success' : 'error');
                         self.goToNext(node.id, isCorrect ? 'correct' : 'incorrect');
                     };

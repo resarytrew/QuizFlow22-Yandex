@@ -117,3 +117,11 @@ describe('migration backup file round-trip', () => {
     expect(parsed.legacyThemeMigration).toEqual(backup);
   });
 });
+
+it('rejects broken choice data and ambiguous IDs before the editor receives them', () => {
+  const question = { ...node, type:'questionNode', data:{answers:[null]} };
+  for (const file of [
+    {nodes:[question],edges:[]}, {nodes:[node,node],edges:[]}, {nodes:[node],edges:[edge,edge]},
+    {nodes:[{ ...node, type:'multipleChoiceNode', data:{correctOptions:{}} }],edges:[]},
+  ]) expect(() => parseQuizFile(JSON.stringify(file))).toThrow();
+});

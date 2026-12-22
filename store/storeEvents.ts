@@ -1,14 +1,17 @@
 import type { Node, Edge } from 'reactflow';
-import type { NodeData, AutosavePayload, DesignSettings } from '../types';
+import type { NodeData, AutosavePayload, DesignSettings, QuizVisibility } from '../types';
 
 // --- Event types ---
 
-export type StoreEvent =
+type StoreEvent =
+  | { type: 'SIGNED_OUT' }
+  | { type: 'RETURN_HOME' }
   | { type: 'DESIGN_HISTORY_RESTORE'; payload: DesignSettings }
   | { type: 'CANVAS_CLEAR' }
   | { type: 'CANVAS_RESET' }
   | { type: 'GROUP_CHANGED'; payload: { groupId: string | null } }
   | { type: 'QUIZ_LOADED'; payload: { nodes: Node<NodeData>[]; edges: Edge[] } }
+  | { type: 'QUIZ_CREATED'; payload: { draftKey: string; quizId: string; revision?: number; visibility: QuizVisibility } }
   | { type: 'AUTOSAVE_RESTORE'; payload: AutosavePayload };
 
 // --- Type-safe event bus ---

@@ -8,7 +8,7 @@ import {
 } from './featureLabels';
 import { LEGAL_DOCUMENTS, LEGAL_DOCUMENT_HREFS } from './legalDocuments';
 
-export type CheckoutPaymentMethod = 'sbp' | 'any';
+import type { CheckoutPaymentMethod } from '../../services/billingService';
 
 interface CheckoutModalProps {
   plan: DerivedPlan | null;

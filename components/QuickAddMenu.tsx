@@ -3,7 +3,7 @@ import React, { useEffect, useRef } from 'react';
 import { CustomNodeType, isProNode } from '../types.ts';
 import { useEntitlementStore } from '../store/useEntitlementStore';
 import { useAppNavigation } from '@/src/router/useAppNavigation';
-import { hasFeature } from './Paywall';
+import { hasFeature } from './planFeatures';
 import toast from 'react-hot-toast';
 
 interface QuickAddMenuProps {

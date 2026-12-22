@@ -1,3 +1,4 @@
+import { planLimits } from '../_shared/plans';
 import { randomUUID } from 'node:crypto';
 import { query, queryOne, withTransaction } from '../_shared/db';
 
@@ -20,7 +21,7 @@ export async function reserveQuota(userId: string): Promise<Reservation> {
     const entitlement = await queryOne<{ plan: string | null }>(
       `SELECT public.get_effective_entitlement($1)->>'plan' AS plan`, [userId],
     );
-    const limit = entitlement?.plan === 'pro' ? 200 : 5;
+    const limit = planLimits(entitlement?.plan).dailyAI;
     const used = Number(usage?.count ?? 0);
     if (used >= limit) return { allowed: false, used, limit };
     const id = randomUUID();

@@ -27,4 +27,3 @@ export const nodeRenderers: Record<string, NodeRenderer> = {
 };
 
 export { renderDefault };
-export type { RendererContext } from "./types";

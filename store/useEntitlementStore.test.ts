@@ -15,3 +15,16 @@ it('can recover Pro after a transient network error without reloading the page',
   expect(mocks.getEntitlement).toHaveBeenCalledTimes(2);
   expect(useEntitlementStore.getState()).toMatchObject({networkUnreachable:false,lastError:null,entitlement:{plan:'pro'}});
 });
+
+it('keeps the actual subscription period and never fabricates a subscription for a grant', async () => {
+  const subscription = {id:'active', plan_id:'pro_yearly',cancel_at_period_end:true,
+    current_period_start:'2026-01-01',current_period_end:'2027-01-01'};
+  const data = {tier:'pro',quizzes_limit:null,ai_questions_limit:200,current_period_end:'2027-01-01',
+    plans:[{id:'pro_yearly',price_kopecks:349000}]};
+  mocks.getEntitlement.mockResolvedValueOnce({...data,subscription,source:'system'});
+  await useEntitlementStore.getState().refresh('user-1');
+  expect(useEntitlementStore.getState()).toMatchObject({plans:data.plans,subscription,entitlement:{source:'system'}});
+  mocks.getEntitlement.mockResolvedValueOnce({...data,subscription:null,source:'promo'});
+  await useEntitlementStore.getState().refresh('user-1');
+  expect(useEntitlementStore.getState()).toMatchObject({subscription:null,entitlement:{plan:'pro',source:'promo'}});
+});

@@ -1,5 +1,6 @@
 import type { NodeRenderer } from "./types";
 import { createActionButton } from "./common";
+import { isRenderedNode } from "../hud";
 import { getState } from "../state";
 import { parseText, sanitizeAssetUrl } from "../sanitize";
 import { saveResults } from "../persistence";
@@ -81,6 +82,7 @@ export const renderTimer: NodeRenderer = (node, controls, context) => {
   controls.appendChild(display);
 
   const timer = setInterval(() => {
+    if (!display.isConnected) { clearInterval(timer); return; }
     seconds -= 1;
     value.textContent = String(Math.max(0, seconds));
     if (seconds > 0) return;
@@ -121,7 +123,7 @@ export const renderResult: NodeRenderer = (node, controls) => {
     const score = createResultStat("Очки", String(state.score));
     summary.appendChild(score);
   }
-  const steps = createResultStat("Экранов", String(state.path.length));
+  const steps = createResultStat("Экранов", String(state.path.filter(entry => isRenderedNode(entry.nodeId)).length));
   summary.appendChild(steps);
 
   controls.appendChild(summary);

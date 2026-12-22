@@ -1,3 +1,4 @@
+import { templateRuntime } from './runtime';
 
 const mathTemplate = `
 <!DOCTYPE html>
@@ -7,8 +8,8 @@ const mathTemplate = `
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chalkboard Challenge</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-1C01FBF57751BC7AFA6B1546878C505950A9D7891C777D9B364E17BB4B070C7B45438DA7E8100CF3292F078EDD1B3E83" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-4373D3C40FD427C0A09AD7647B286C33F34FC104F30FC33302FC105BE048DF37354FC7DD1A278F3FC54DE83E12C657A0" crossorigin="anonymous"></script>
+    <script async src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js" integrity="sha384-HAH79XdRvHr6axVGh4xQWVCp14kcd32bNk4Xu0sHDHtFQ42n6BAM8ykvB47dGz6D" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.1/math.min.js" integrity="sha384-Q3PTxA/UJ8CgmtdkeyhsM/NPwQTzD8MzAvwQW+BI3zc1T8fdGiePP8VN6D4Sxleg" crossorigin="anonymous"></script>
     <!-- Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&family=Neucha&display=swap" rel="stylesheet">
     <!-- MathJax -->
@@ -26,7 +27,7 @@ const mathTemplate = `
       }
     };
     </script>
-    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" integrity="sha384-5AE8B1E81BA1AD66E30C1B36E1B5EB8DFE19439685785581B8A9057A43B6B7CC4553488D68B41FA762BAFF5371BDE7A2" crossorigin="anonymous"></script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous"></script>
     
     <style>
         :root {
@@ -319,7 +320,12 @@ const mathTemplate = `
         mjx-container svg path { stroke-width: 30px !important; }
 
         @media (max-width: 1024px) {
-            .main-frame { grid-template-columns: 1fr; grid-template-rows: 1fr auto; height: auto; min-height: 100vh; }
+            body { height: auto; overflow: auto; display: block; overflow-wrap: anywhere; }
+            .board-area, .hud-panel, .content-scroll { min-width: 0; max-width: 100%; }
+            .board-area { padding: 12px; }
+            .board-area > div:first-child, .board-area > div:first-child > div { flex-wrap: wrap; }
+            #quiz-title { font-size: clamp(1.4rem, 6vw, 2.5rem) !important; }
+            .main-frame { width: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; height: auto; min-height: 100vh; }
             .hud-panel { flex-direction: row; flex-wrap: wrap; justify-content: center; }
             #plotter-panel { right: 20px; bottom: 80px; }
         }
@@ -481,6 +487,7 @@ const mathTemplate = `
 
     <script>
         const quizData = %%QUIZ_DATA_INJECTION%%;
+    ${templateRuntime}
         const sfx = {
             chalk: new Audio('https://assets.mixkit.co/active_storage/sfx/2413/2413-preview.mp3'),
             click: new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'),
@@ -709,6 +716,9 @@ const mathTemplate = `
                 const node = quizData.nodes.find(n => n.id === id);
                 if(!node) return;
                 this.state.currentNodeId = id;
+                this.state.pathData ??= [];
+                this.state.pathData.push({ nodeId: id, timestamp: new Date().toISOString() });
+                if (node.type === 'resultNode') saveTemplateResult(this.state, node.data.title);
                 if(['scoreNode','variableNode','conditionNode','formulaNode','achievementNode','goToNode','startNode'].includes(node.type)) {
                     this.executeLogic(node); return;
                 }
@@ -722,10 +732,7 @@ const mathTemplate = `
                 const edge = quizData.edges.find(e => e.source === node.id);
 
                 if (type === 'scoreNode') {
-                    const val = parseInt(data.value || 0);
-                    if(data.operation === 'add') this.state.score += val;
-                    else if(data.operation === 'subtract') this.state.score -= val;
-                    else this.state.score = val;
+                    this.state.score = nextScore(this.state.score, data.operation ?? 'set', data.value);
                 } else if (type === 'variableNode') {
                     const v = data.variableName; const val = data.value;
                     if(!this.state.variables[v]) this.state.variables[v] = 0;
@@ -735,24 +742,14 @@ const mathTemplate = `
                 } else if (type === 'achievementNode') {
                     if(!this.state.unlockedAchievements.includes(data.title)) {
                         this.state.unlockedAchievements.push(data.title);
-                        sfx.success.play();
-                        confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+                        sfx.success.play().catch(() => {});
+                        window.confetti?.({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
                     }
                 } else if (type === 'conditionNode') {
-                    const current = this.state.variables[data.variable] ?? this.state.score;
-                    const target = data.value;
-                    let res = false;
-                    if(data.operator === 'eq') res = current == target;
-                    else if(data.operator === 'gt') res = current > target;
-                    else if(data.operator === 'lt') res = current < target;
-                    else if(data.operator === 'gte') res = current >= target;
-                    else if(data.operator === 'lte') res = current <= target;
-                    
-                    const tEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'true');
-                    const fEdge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === 'false');
-                    if(res && tEdge) next = tEdge.target;
-                    else if(!res && fEdge) next = fEdge.target;
-                    if(next) { this.processNode(next); return; }
+                    const res = evaluateCondition(data, this.state);
+                     const branch = quizBranch(node.id, res ? 'true' : 'false');
+                    if (branch) this.processNode(advanceQuizEdge(branch));
+                    return;
                 } else if (type === 'formulaNode') {
                      if (window.math) {
                          try {
@@ -765,7 +762,7 @@ const mathTemplate = `
                 } else if (type === 'goToNode') {
                     if(data.targetNodeId) next = data.targetNodeId;
                 }
-                if(!next && edge) next = edge.target;
+                if(!next && edge) next = advanceQuizEdge(edge);
                 if(next) this.processNode(next);
             },
             
@@ -783,7 +780,7 @@ const mathTemplate = `
                 if (newIndex >= 0 && newIndex < list.length) {
                     [list[index], list[newIndex]] = [list[newIndex], list[index]];
                     this.renderTimelineUI();
-                    sfx.chalk.play();
+                    sfx.chalk.play().catch(() => {});
                 }
             },
             
@@ -856,7 +853,7 @@ const mathTemplate = `
                     const btn = document.createElement('button');
                     btn.className = 'chalk-btn';
                     btn.innerText = txt;
-                    btn.onclick = () => { sfx.click.play(); cb(); };
+                    btn.onclick = () => { sfx.click.play().catch(() => {}); cb(); };
                     return btn;
                 };
 
@@ -870,8 +867,8 @@ const mathTemplate = `
                                  if(this.state.temp.selected.has(ans.id)) { this.state.temp.selected.delete(ans.id); btn.style.background = 'transparent'; btn.style.color = 'white'; }
                                  else { this.state.temp.selected.add(ans.id); btn.style.background = 'rgba(255,255,255,0.2)'; btn.style.color = 'var(--chalk-yellow)'; }
                              } else {
-                                 const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === ans.id);
-                                 if(edge) this.processNode(edge.target);
+                                 const edge = quizBranch(node.id, ans.id);
+                                 if(edge) this.processNode(advanceQuizEdge(edge));
                              }
                          });
                          controls.appendChild(btn);
@@ -879,12 +876,8 @@ const mathTemplate = `
                      
                      if(isMulti) {
                          const submit = createBtn(data.buttonText || 'Ответить', () => {
-                             const correct = new Set(data.correctOptions || []);
-                             const sel = this.state.temp.selected;
-                             const isOk = correct.size === sel.size && [...sel].every(id => correct.has(id));
-                             const handle = isOk ? 'correct' : 'incorrect';
-                             const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle);
-                             if(edge) this.processNode(edge.target);
+                             const edge = quizMultiBranch(node, this.state.temp.selected);
+                             if(edge) this.processNode(advanceQuizEdge(edge));
                          });
                          submit.style.marginTop = '20px';
                          submit.style.borderColor = 'var(--chalk-green)';
@@ -893,16 +886,15 @@ const mathTemplate = `
                 } else if (type === 'textInputNode') {
                     const input = document.createElement('input');
                     input.className = 'chalk-input';
+                    input.setAttribute('aria-label', node.data.question || 'Ваш ответ');
                     input.placeholder = 'Ответ...';
                     controls.appendChild(input);
                     controls.appendChild(createBtn(data.buttonText || 'Проверить', () => {
-                        const val = input.value.trim().toLowerCase();
-                        const key = (data.keyword || '').toLowerCase();
-                        const isOk = val.includes(key);
-                        if(isOk) sfx.success.play(); else sfx.error.play();
+                        const isOk = textAnswerMatches(data, input.value);
+                        if(isOk) sfx.success.play().catch(() => {}); else sfx.error.play().catch(() => {});
                         const handle = isOk ? 'correct' : 'incorrect';
-                        const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle);
-                        if(edge) this.processNode(edge.target);
+                        const edge = quizBranch(node.id, handle);
+                        if(edge) this.processNode(advanceQuizEdge(edge));
                     }));
                 } else if (type === 'matchingNode') {
                      // Matching Logic
@@ -937,7 +929,7 @@ const mathTemplate = `
                              label.innerText = item.text || '';
                              el.appendChild(label);
                              if(!isMatched) el.onclick = () => {
-                                 sfx.chalk.play();
+                                 sfx.chalk.play().catch(() => {});
                                  if(side === 'left') this.state.temp.matching.left = item.id; else this.state.temp.matching.right = item.id;
                                  if(this.state.temp.matching.left && this.state.temp.matching.right) {
                                      this.state.temp.matching.pairs.push({left: this.state.temp.matching.left, right: this.state.temp.matching.right});
@@ -959,10 +951,10 @@ const mathTemplate = `
                          const user = this.state.temp.matching.pairs;
                          const correct = data.correctPairs || [];
                          const isOk = user.length === correct.length && correct.every(c => user.some(u => u.left === c.leftId && u.right === c.rightId));
-                         if(isOk) sfx.success.play(); else sfx.error.play();
+                         if(isOk) sfx.success.play().catch(() => {}); else sfx.error.play().catch(() => {});
                          const handle = isOk ? 'correct' : 'incorrect';
-                         const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle);
-                         if(edge) this.processNode(edge.target);
+                         const edge = quizBranch(node.id, handle);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      }));
                 } else if (type === 'timelineNode') {
                      // Timeline Logic
@@ -980,10 +972,10 @@ const mathTemplate = `
                          const current = this.state.temp.timeline.map(t => t.id);
                          const correct = (data.events || []).map(t => t.id);
                          const isOk = JSON.stringify(current) === JSON.stringify(correct);
-                         if(isOk) sfx.success.play(); else sfx.error.play();
+                         if(isOk) sfx.success.play().catch(() => {}); else sfx.error.play().catch(() => {});
                          const handle = isOk ? 'correct' : 'incorrect';
-                         const edge = quizData.edges.find(e => e.source === node.id && e.sourceHandle === handle);
-                         if(edge) this.processNode(edge.target);
+                         const edge = quizBranch(node.id, handle);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      }));
                 } else if (type === 'allocatorNode') {
                      const total = data.maxTotal || 100;
@@ -1004,7 +996,7 @@ const mathTemplate = `
                      controls.appendChild(container);
                      controls.appendChild(createBtn(data.buttonText || 'Далее', () => {
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      }));
                 } else if (type === 'resultNode') {
                      if(data.showScore) {
@@ -1014,13 +1006,13 @@ const mathTemplate = `
                          score.innerText = this.state.score;
                          view.appendChild(score);
                      }
-                     sfx.success.play();
-                     confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+                     sfx.success.play().catch(() => {});
+                     window.confetti?.({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
                      controls.appendChild(createBtn('Заново', () => location.reload()));
                 } else {
                      controls.appendChild(createBtn(data.buttonText || 'Далее', () => {
                          const edge = quizData.edges.find(e => e.source === node.id);
-                         if(edge) this.processNode(edge.target);
+                         if(edge) this.processNode(advanceQuizEdge(edge));
                      }));
                 }
 

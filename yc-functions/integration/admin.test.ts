@@ -2,7 +2,7 @@ import { applyConfirmedPayment } from "../_shared/payment-application";
 import { reconcileUserPayments } from "../_shared/payment-reconciliation";
 import { handler as serviceGrantHandler } from "../billing-admin-grant-pro";
 import { handler as redeemHandler } from "../billing-redeem-promo";
-import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { getPool, query, queryOne } from "../_shared/db";
@@ -10,17 +10,33 @@ import { handler } from "../api-admin";
 import { handler as supportHandler } from "../api-support";
 import { handler as quizHandler } from "../api-quizzes";
 import { handler as billingHandler } from "../api-billing";
+import { handler as router } from "../api-router";
 import { createSession, elevateCurrentSession } from "../_shared/session";
 import { grantPro } from "../_shared/grant-pro";
 import { ROLE_PERMISSIONS, ADMIN_ROUTES } from "../_shared/admin-policy";
 import { requireAdminStaff } from "../_shared/admin";
 
+if (!['127.0.0.1','localhost','::1'].includes(process.env.PG_HOST ?? ''))
+  throw new Error('Integration tests require an isolated local PostgreSQL host');
 if (process.env.PG_DATABASE !== "quizflow_admin_test")
   throw new Error(
     "Integration tests require isolated PG_DATABASE=quizflow_admin_test",
   );
 process.env.SESSION_PEPPER = "integration-session-pepper";
 process.env.PG_DISABLE_SSL = "true";
+// Do not inherit a developer's merchant credentials. Only the tests with a
+// simulated provider opt in to a dummy shop, after replacing network fetch.
+beforeEach(() => {
+  vi.stubEnv("YOOKASSA_SHOP_ID", undefined);
+  vi.stubEnv("YOOKASSA_SECRET_KEY", undefined);
+  vi.stubEnv("BILLING_WEBHOOK_SECRET", undefined);
+});
+afterEach(() => vi.unstubAllEnvs());
+function simulatePayments(fetchMock: unknown) {
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubEnv("YOOKASSA_SHOP_ID", "test-shop");
+  vi.stubEnv("YOOKASSA_SECRET_KEY", "test-only");
+}
 const users: Record<string, string> = {},
   cookies: Record<string, string> = {};
 const event = (
@@ -620,8 +636,7 @@ describe("payment recovery and support compensation", () => {
       "INSERT INTO public.payments(id,user_id,plan_id,amount_kopecks,provider_payment_id) VALUES($1,$2,'pro_monthly',39900,$3)",
       [paymentId, id, providerId],
     );
-    vi.stubGlobal(
-      "fetch",
+    simulatePayments(
       vi
         .fn()
         .mockResolvedValue({
@@ -749,6 +764,63 @@ describe("payment recovery and support compensation", () => {
   });
 });
 
+it("adds a full month after the remaining paid days of a canceled subscription, even with a repeated confirmation", async () => {
+  const id = randomUUID(), paymentId = randomUUID(), providerId = randomUUID();
+  await query("INSERT INTO public.users(id,email) VALUES($1,$2)", [id, id + '@test.invalid']);
+  await query(`INSERT INTO public.subscriptions(user_id,plan_id,current_period_start,current_period_end,
+    status,canceled_at,cancel_at_period_end,payment_method_id)
+    VALUES ($1,'pro_yearly',now()-interval '300 days',now()+interval '65 days','canceled',now(),true,'old-method')`,[id]);
+  await query("INSERT INTO public.payments(id,user_id,plan_id,amount_kopecks,provider_payment_id) VALUES($1,$2,'pro_monthly',39900,$3)",[paymentId,id,providerId]);
+  const provider = {id:providerId,status:'succeeded' as const,paid:true,amount:{value:'399.00',currency:'RUB' as const},metadata:{user_id:id,plan_id:'pro_monthly'}};
+  await applyConfirmedPayment(paymentId,provider,'reconciliation');
+  await applyConfirmedPayment(paymentId,provider,'webhook');
+  const sub = await queryOne(`SELECT s.current_period_end=c.current_period_end+interval '30 days' AS extended,
+      s.payment_method_id,s.cancel_at_period_end, (public.get_effective_entitlement(s.user_id)->>'valid_until')::timestamptz=s.current_period_end AS effective
+    FROM public.subscriptions s JOIN public.subscriptions c ON c.user_id=s.user_id AND c.status='canceled'
+    WHERE s.user_id=$1 AND s.status='active'`,[id]);
+  expect(sub).toEqual({extended:true,effective:true,payment_method_id:null,cancel_at_period_end:true});
+});
+
+it("serializes distinct concurrent monthly and yearly orders without losing either paid period", async () => {
+  const id = randomUUID();
+  await query("INSERT INTO public.users(id,email) VALUES($1,$2)",[id,id+'@test.invalid']);
+  const payments = [];
+  for (const [plan, price] of [['pro_monthly',39900],['pro_yearly',349000]] as const) {
+    const paymentId = randomUUID(), providerId = randomUUID();
+    await query("INSERT INTO public.payments(id,user_id,plan_id,amount_kopecks,provider_payment_id) VALUES($1,$2,$3,$4,$5)",
+      [paymentId,id,plan,price,providerId]);
+    payments.push({paymentId,provider:{id:providerId,status:'succeeded' as const,paid:true,
+      amount:{value:(price/100).toFixed(2),currency:'RUB' as const},metadata:{user_id:id,plan_id:plan}}});
+  }
+  const results = await Promise.all(payments.flatMap(({paymentId,provider}) =>
+    ['reconciliation','webhook'].map(source => applyConfirmedPayment(paymentId,provider,source))));
+  expect(results.filter(r => r.applied)).toHaveLength(2);
+  const subscriptions = await query(`SELECT current_period_end=current_period_start+interval '395 days' AS complete,
+    (SELECT count(*)::int FROM public.payment_applications a WHERE a.subscription_id=s.id) AS applications
+    FROM public.subscriptions s WHERE user_id=$1`, [id]);
+  expect(subscriptions).toEqual([{complete:true,applications:2}]);
+});
+
+it("keeps existing access and leaves orders untouched without merchant credentials", async () => {
+  const id = randomUUID(), paymentId = randomUUID();
+  await query("INSERT INTO public.users(id,email) VALUES($1,$2)",[id,id+'@test.invalid']);
+  await query(`INSERT INTO public.subscriptions(user_id,plan_id,current_period_start,current_period_end)
+    VALUES ($1,'pro_monthly',now(),now()+interval '30 days')`, [id]);
+  await query("INSERT INTO public.payments(id,user_id,plan_id,amount_kopecks,provider_payment_id) VALUES($1,$2,'pro_monthly',39900,$3)",
+    [paymentId,id,randomUUID()]);
+  const cookie = 'qf_session=' + await createSession(id, {});
+  const fetchMock = vi.fn().mockRejectedValue(new Error('Unexpected provider request'));
+  vi.stubGlobal('fetch',fetchMock);
+  try {
+    const request = (action:string) => billingHandler({httpMethod:'POST',headers:{cookie},pathParameters:{action},body:'{"plan":"monthly"}'});
+    expect((await request('create-checkout')).statusCode).toBe(503);
+    expect(JSON.parse((await request('get-entitlement')).body)).toMatchObject({tier:'pro'});
+    expect(await query('SELECT id,status,provider_checked_at FROM public.payments WHERE user_id=$1',[id]))
+      .toEqual([{id:paymentId,status:'pending',provider_checked_at:null}]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("recovers a paid account without a webhook, including a full yearly period, exactly once", async () => {
   const id = randomUUID(), paymentId = randomUUID(), providerId = randomUUID();
   await query("INSERT INTO public.users(id,email) VALUES($1,$2)", [id, id + '@test.invalid']);
@@ -756,7 +828,7 @@ it("recovers a paid account without a webhook, including a full yearly period, e
   const cookie = 'qf_session=' + await createSession(id, {});
   const provider = {id:providerId,status:'succeeded',paid:true,amount:{value:'3490.00',currency:'RUB'},metadata:{user_id:id,plan_id:'pro_yearly'}};
   const fetchMock = vi.fn().mockResolvedValue({ok:true,json:async()=>provider});
-  vi.stubGlobal('fetch',fetchMock);
+  simulatePayments(fetchMock);
   try {
     const request = {httpMethod:'POST',headers:{cookie},pathParameters:{action:'get-entitlement'},body:'{}'};
     const responses = await Promise.all([billingHandler(request),billingHandler(request)]);
@@ -777,7 +849,7 @@ it("leaves unconfirmed or mismatched payments on Free and retries provider outag
   await query("INSERT INTO public.payments(id,user_id,plan_id,amount_kopecks,provider_payment_id) VALUES($1,$2,'pro_monthly',39900,$3)",[paymentId,id,providerId]);
   const provider = {id:providerId,status:'pending',paid:false,amount:{value:'399.00',currency:'RUB'},metadata:{user_id:id,plan_id:'pro_monthly'}};
   const fetchMock = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementation(async()=>({ok:true,json:async()=>provider}));
-  vi.stubGlobal('fetch',fetchMock);
+  simulatePayments(fetchMock);
   const retry = async () => {
     await query("UPDATE public.payments SET provider_checked_at=NULL WHERE id=$1",[paymentId]);
     await reconcileUserPayments(id);
@@ -824,7 +896,7 @@ it("retries failed webhooks and grants only after capture", async () => {
     .fn()
     .mockRejectedValueOnce(new Error("test offline"))
     .mockImplementation(async () => ({ ok: true, json: async () => payment }));
-  vi.stubGlobal("fetch", mock);
+  simulatePayments(mock);
   const notify = (kind: string) =>
     billingHandler(
       event("user", "POST", "yookassa-webhook", {
@@ -924,6 +996,8 @@ it('requires admin approval before any gallery exposure, including after edits a
   const ownerDraft=JSON.parse((await quizHandler({...event('user','GET',''),pathParameters:{id:quiz.id}})).body);
   expect(ownerDraft.name).toBe('Edited after approval');
   expect(ownerDraft.moderation_status).toBe('unreviewed');
+  const player = await quizHandler({...event('user','GET','',undefined,{view:'player'}),pathParameters:{id:quiz.id}});
+  expect(JSON.parse(player.body)).toMatchObject({ name:'Needs moderation', visibility:'public' });
   await approve();
   expect((await anonymous()).name).toBe('Edited after approval');
   await update({ quiz_data: { nodes: [], edges: [], description: 'Changed content' } });
@@ -961,4 +1035,220 @@ it('separates reviewed content, ignores canvas layout for moderation and rejects
  await call('owner','POST','quiz-moderation',{quiz_id:created.id,moderation_status:'approved'});
  const republished=JSON.parse((await quizHandler({httpMethod:'GET',headers:{},pathParameters:{id:created.id}})).body);
  expect(republished.quiz_data.nodes[0].data.label).toBe('New draft');
+});
+
+it('keeps original editor backups owner-only for public, unlisted and gallery reads', async () => {
+  const original = {nodes:[{id:'n', data:{editorNote:'Original author note'}}], edges:[]};
+  const doc = {nodes:[{id:'n', data:{label:'For players', editorNote:'Current author note'}}], edges:[],
+    legacyThemeMigration:{version:1, original, unsupportedPaths:[]}};
+  const [quiz] = await query(
+    "INSERT INTO public.quizzes (user_id,name,quiz_data,visibility) VALUES ($1,'Migration fixture',$2,'public') RETURNING id",
+    [users.user, doc]);
+  await query("UPDATE public.quizzes SET moderation_status='approved',moderated_at=now() WHERE id=$1", [quiz.id]);
+  const pathParameters = {id:quiz.id};
+  const author = JSON.parse((await quizHandler({...event('user','GET',''),pathParameters})).body);
+  expect(author.quiz_data).toEqual(doc);
+  const check = (content: unknown) => {
+    expect(content).toMatchObject({nodes:[{id:'n',data:{label:'For players'}}]});
+    expect(content).not.toHaveProperty('legacyThemeMigration');
+    expect(content).not.toHaveProperty('nodes.0.data.editorNote');
+  };
+  const player = async () => JSON.parse((await quizHandler({
+    ...event('user','GET','',undefined,{view:'player'}), pathParameters,
+  })).body).quiz_data;
+  check(await player());
+  const gallery = await quizHandler(event('user','GET','',undefined,{public:'true', q:'Migration fixture'}));
+  check(JSON.parse(gallery.body)[0].quiz_data);
+  await query("UPDATE public.quizzes SET visibility='unlisted' WHERE id=$1", [quiz.id]);
+  check(await player());
+  expect(JSON.parse((await quizHandler({...event('user','GET',''),pathParameters})).body).quiz_data).toEqual(doc);
+});
+
+it('enforces Free atomically, releases a deleted slot and keeps existing quizzes readable', async () => {
+  const account = randomUUID();
+  await query("INSERT INTO public.users(id,email) VALUES($1,'limits@test.invalid')",[account]);
+  cookies.limits = "qf_session=" + await createSession(account, {});
+  await query("INSERT INTO public.quizzes(user_id,name) VALUES($1,'A'),($1,'B')",[account]);
+  const create = () => quizHandler(event('limits','POST','',{name:'Copy',quiz_data:{nodes:[],edges:[]}}));
+  const attempts = await Promise.all(Array.from({length:6},create));
+  expect(attempts.filter(a => a.statusCode === 201)).toHaveLength(1);
+  expect(attempts.filter(a => a.statusCode === 403 && JSON.parse(a.body).error === 'quiz_limit_reached')).toHaveLength(5);
+  await query("UPDATE public.quizzes SET deleted_at=now() WHERE user_id=$1 AND name='A'",[account]);
+  expect((await create()).statusCode).toBe(201);
+  await query("INSERT INTO public.subscriptions(user_id,plan_id,status,current_period_start,current_period_end) VALUES ($1,'pro_yearly','active',now(),now()+interval '1 year')",[account]);
+  expect((await create()).statusCode).toBe(201);
+  await query("UPDATE public.subscriptions SET status='expired' WHERE user_id=$1",[account]);
+  expect((await create()).statusCode).toBe(403);
+  expect(JSON.parse((await quizHandler(event('limits','GET',''))).body)).toHaveLength(4);
+});
+
+it('pages owner and gallery summaries at equal timestamps, including deletion between pages', async () => {
+  await query(`INSERT INTO public.quizzes(user_id,name,quiz_data,visibility,updated_at)
+      SELECT $1, 'Batch '||i,'{"nodes":[{"id":"q","type":"questionNode","data":{}}],"edges":[]}'::jsonb,
+             'public','2025-01-01T12:00:00.123456Z' FROM generate_series(1,201) i`,[users.user]);
+  await query("UPDATE public.quizzes SET moderation_status='approved',moderated_at=now() WHERE name LIKE 'Batch %'");
+  const list = async (gallery: boolean, cursor = '', q = 'Batch ') => {
+    const response = await quizHandler(event('user','GET','',undefined,{paged:'true',public:String(gallery),summary:'true',q,cursor}));
+    expect(response.statusCode).toBe(200);
+    return JSON.parse(response.body);
+  };
+  const first = await list(false);
+  const publicFirst = await list(true);
+  expect(first.items).toHaveLength(100);
+  expect(first.items[0]).toMatchObject({node_count:1,question_count:1});
+  expect(first.items[0]).not.toHaveProperty('quiz_data');
+  expect(publicFirst.items).toHaveLength(200);
+  expect((await list(true,publicFirst.next_cursor)).items).toHaveLength(1);
+  expect((await list(true,'','batch 201')).items[0].name).toBe('Batch 201');
+  await query("UPDATE public.quizzes SET deleted_at=now() WHERE id=$1",[first.items[0].id]);
+  const second = await list(false,first.next_cursor);
+  const third = await list(false,second.next_cursor);
+  expect(new Set([...first.items,...second.items,...third.items].map(q=>q.id)).size).toBe(201);
+  expect(third.next_cursor).toBeNull();
+  expect((await quizHandler(event('user','GET','',undefined,{cursor:'invalid'}))).statusCode).toBe(400);
+});
+
+it('filters the full public catalog and folds Cyrillic even under LC_CTYPE=C', async () => {
+  const {id} = (await query("INSERT INTO public.quizzes(user_id,name,quiz_data,visibility) VALUES ($1,'Ёлка и звёзды',$2,'public') RETURNING id",
+    [users.user, {templateId:'science',keywords:['Астрономия'],description:'ЗИМНИЙ тест'}]))[0];
+  await query("UPDATE public.quizzes SET moderation_status='approved',moderated_at=now() WHERE id=$1",[id]);
+  await query("UPDATE public.quizzes SET name='Скрытая правка', quiz_data=$2 WHERE id=$1",[id,{keywords:['Черновые']}]);
+  const list = async (filters: Record<string,string>) => {
+    const response = await quizHandler(event('user','GET','',undefined,{paged:'true',public:'true',summary:'true',facets:'true',limit:'1',...filters}));
+    expect(response.statusCode).toBe(200);
+    return JSON.parse(response.body);
+  };
+  const found = await list({q:'зимний',template:'science',keyword:'АСТРОНОМИЯ'});
+  expect(found.total).toBe(1);
+  expect(found.items[0]).toMatchObject({id,name:'Ёлка и звёзды'});
+  expect(found.facets.templates).toContain('science');
+  expect(found.facets.keywords).toContain('Астрономия');
+  expect(found.facets.keywords).not.toContain('Черновые');
+  expect((await list({q:'ёЛКА'})).total).toBe(1);
+  expect((await list({q:'скрытая правка'})).total).toBe(0);
+  expect((await list({q:'ёлка',keyword:'Чужой'})).total).toBe(0);
+});
+
+it('guards unlisted links and does not revoke existing ones on downgrade', async () => {
+  const account = randomUUID();
+  await query("INSERT INTO public.users(id,email) VALUES($1,'share-test@example.invalid')",[account]);
+  cookies.share = "qf_session=" + await createSession(account, {});
+  const create = (visibility:string) => quizHandler(event('share','POST','',{name:'Share',visibility}));
+  expect((await create('unlisted')).statusCode).toBe(403);
+  expect((await create('invalid')).statusCode).toBe(400);
+  const {id} = JSON.parse((await create('private')).body);
+  const update = (body:unknown) => quizHandler({...event('share','PUT','', body),pathParameters:{id}});
+  expect((await update({visibility:'unlisted'})).statusCode).toBe(403);
+  expect((await update({quiz_data: {nodes:'not-an-array'}})).statusCode).toBe(400);
+  await query("INSERT INTO public.subscriptions(user_id,plan_id,status,current_period_start,current_period_end) VALUES ($1,'pro_monthly','active',now(),now()+interval '1 month')",[account]);
+  expect((await update({visibility:'unlisted'})).statusCode).toBe(200);
+  expect((await create('unlisted')).statusCode).toBe(201);
+  await query("UPDATE public.subscriptions SET status='expired' WHERE user_id=$1",[account]);
+  expect((await update({visibility:'unlisted',name:'Retained'})).statusCode).toBe(200);
+  expect((await update({visibility:'private'})).statusCode).toBe(200);
+  expect((await update({visibility:'unlisted'})).statusCode).toBe(403);
+});
+
+it('uses database prices, preserves the selected payment method and isolates history', async () => {
+  const id = randomUUID();
+  await query("INSERT INTO public.users(id,email) VALUES ($1,'checkout@e2e.invalid')",[id]);
+  cookies.checkout = 'qf_session=' + await createSession(id, {});
+  const billing = (action:string, body:unknown={}) => billingHandler(event('checkout','POST',action,body));
+  const entitlement = JSON.parse((await billing('get-entitlement')).body);
+  expect(entitlement.plans.map((p:{price_kopecks:number})=>p.price_kopecks)).toEqual([39900,349000]);
+  expect(entitlement.subscription).toBeNull();
+  expect(entitlement.source).toBe('system');
+  const provider = vi.fn(async (_url:string, options:RequestInit) => {
+    const request = JSON.parse(String(options.body));
+    expect(new URL(request.confirmation.return_url).hash).toMatch(/^#\/billing\/return\?orderId=[\da-f-]{36}$/i);
+    expect(request.amount).toEqual({value:'399.00',currency:'RUB'});
+    return Response.json({id:randomUUID(),confirmation:{confirmation_url:'https://example.invalid/checkout'}});
+  });
+  simulatePayments(provider);
+  try {
+    const checkout = (method:string, price=39900) => billing('create-checkout',{
+      plan:'monthly',payment_method:method,expected_price_kopecks:price,
+    });
+    expect((await checkout('invalid')).statusCode).toBe(400);
+    expect((await checkout('sbp',39901)).statusCode).toBe(409);
+    expect(provider).not.toHaveBeenCalled();
+    for (const method of ['sbp','any']) expect((await checkout(method)).statusCode).toBe(200);
+    const sent = provider.mock.calls.map(([,options])=>JSON.parse(String(options.body)));
+    expect(sent[0].payment_method_data).toEqual({type:'sbp'});
+    expect(sent[1].payment_method_data).toBeUndefined();
+    const result = await billing('payment-history');
+    expect(result.headers['Cache-Control']).toBe('no-store');
+    const history = JSON.parse(result.body);
+    expect(history).toHaveLength(2);
+    const orders = sent.map(r => new URLSearchParams(new URL(r.confirmation.return_url).hash.split('?')[1]).get('orderId'));
+    expect(new Set(orders)).toEqual(new Set(history.map((p: {id:string})=>p.id)));
+    const request = {order_id: orders[0]};
+    expect(JSON.parse((await billing('payment-status',request)).body)).toEqual({status:'pending',applied:false});
+    expect((await billing('payment-status',{order_id:'invalid'})).statusCode).toBe(400);
+    expect((await billingHandler(event('owner','POST','payment-status',request))).statusCode).toBe(404);
+    expect(history[0]).toMatchObject({amount_kopecks:39900,status:'pending'});
+    expect(history[0]).not.toHaveProperty('raw_payload');
+    expect(history[0]).not.toHaveProperty('provider_payment_id');
+    const other = await billingHandler(event('owner','POST','payment-history'));
+    expect(other.statusCode).toBe(200);
+    expect(other.body).not.toContain(history[0].id);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each(['mykviz.ru', 'api.mykviz.ru'])('keeps Yandex sign-in and host-only cookies on %s', async host => {
+  const frontend = 'https://mykviz.ru';
+  const origin = 'https://' + host;
+  const subject = randomUUID();
+  await query("INSERT INTO public.auth_identities(user_id,provider,provider_subject) VALUES ($1,'yandex',$2)",
+    [users.user, subject]);
+  vi.stubEnv('FRONTEND_URL', frontend);
+  vi.stubEnv('YANDEX_OAUTH_CLIENT_ID', 'integration');
+  vi.stubEnv('YANDEX_OAUTH_CLIENT_SECRET', 'only-for-tests');
+  vi.stubEnv('MFA_ENCRYPTION_KEY', Buffer.alloc(32, 7).toString('base64'));
+  const provider = vi.fn(async (url: string, options: RequestInit) => {
+    if (url === 'https://oauth.yandex.com/token') {
+      const body = options.body as URLSearchParams;
+      expect(body.get('redirect_uri')).toBe(origin + '/api/auth/yandex/callback');
+      return Response.json({access_token:'integration'});
+    }
+    if (url === 'https://login.yandex.ru/info?format=json') {
+      return Response.json({ id: subject, default_email: 'user@test.invalid' });
+    }
+    throw Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', provider);
+  try {
+    const invoke = (action: string, cookie = '', params = {}) => router({
+      httpMethod: 'GET', path: '/api/auth/' + action, headers: {host, cookie}, queryStringParameters: params,
+    });
+    const start = await invoke('yandex/start');
+    expect(start.statusCode).toBe(302);
+    const params = new URL(start.headers.Location).searchParams;
+    const callback = new URL(params.get('redirect_uri')!);
+    expect(callback.origin).toBe(origin);
+    const gateway = await router({httpMethod:'GET', path:'/api/auth/yandex/start',
+      headers:{host:'gateway.invalid', 'x-forwarded-host':'untrusted.invalid'}});
+    expect(new URL(gateway.headers.Location).searchParams.get('redirect_uri'))
+      .toBe(frontend + '/api/auth/yandex/callback');
+    const stateCookie: string = start.multiValueHeaders['Set-Cookie'][0];
+    expect(stateCookie.includes('Domain=')).toBe(false);
+    expect(stateCookie.includes('Path=' + callback.pathname + ';')).toBe(true);
+    const args = {state:params.get('state'), code:'test-code'};
+    const missing = await invoke('yandex/callback', '', args);
+    expect(missing.headers.Location).toBe(frontend + '/#/auth/confirm?error=oauth_failed');
+    expect(provider).not.toHaveBeenCalled();
+    const cookie = stateCookie.split(';')[0];
+    const result = await invoke('yandex/callback', cookie, args);
+    expect(result.headers.Location).toBe(frontend + '/#/auth/confirm?status=success');
+    const session = result.multiValueHeaders['Set-Cookie'].find((c:string) => c.startsWith('qf_session='));
+    expect(Boolean(session) && !session.includes('Domain=')).toBe(true);
+    const me = await invoke('me', session.split(';')[0]);
+    expect(me.statusCode).toBe(200);
+    expect(JSON.parse(me.body).user.id).toBe(users.user);
+    expect((await invoke('yandex/callback', cookie, args)).headers.Location).toContain('error=oauth_state');
+    expect(provider).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });

@@ -76,7 +76,7 @@ export function useCanvasInteraction({
             const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
             addNode(createNewNode(type, { x: position.x - DEFAULT_W / 2, y: position.y - DEFAULT_H / 2 }));
         },
-        [addNode, screenToFlowPosition, isCanvasLocked, DEFAULT_W, DEFAULT_H]
+        [addNode, screenToFlowPosition, isCanvasLocked]
     );
 
     const onDragOver = useCallback(
@@ -160,7 +160,7 @@ export function useCanvasInteraction({
             }
             setQuickAddMenu(null);
         },
-        [quickAddMenu, screenToFlowPosition, addNode, connectingFrom, onConnect, isValidConnection, setConnectingFrom, setQuickAddMenu, DEFAULT_W, DEFAULT_H]
+        [quickAddMenu, screenToFlowPosition, addNode, connectingFrom, onConnect, isValidConnection, setConnectingFrom, setQuickAddMenu]
     );
 
     const onNodeClick = useCallback(

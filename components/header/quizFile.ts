@@ -1,4 +1,5 @@
 import type { Edge, Node } from 'reactflow';
+import { hasAnswerShape } from '../../utils/quizAnswers';
 import type { LegacyThemeMigration } from '../../utils/migrateLegacyTheme';
 import type {
   DesignSettings,
@@ -8,7 +9,7 @@ import type {
   SerializedQuizTemplateId,
 } from '../../types';
 
-export interface QuizFile {
+interface QuizFile {
   legacyThemeMigration?: LegacyThemeMigration;
   description?: string;
   cover_image_url?: string;
@@ -52,6 +53,7 @@ const isNode = (value: unknown): value is Node<NodeData> =>
   value.id.length > 0 &&
   (value.type === undefined || typeof value.type === 'string') &&
   isRecord(value.data) &&
+  ((value.type !== 'questionNode' && value.type !== 'multipleChoiceNode') || hasAnswerShape(value.data)) &&
   isPosition(value.position);
 
 const isEdge = (value: unknown): value is Edge =>
@@ -126,6 +128,11 @@ export function parseQuizFile(content: string): QuizFile {
     !parsed.edges.every(isEdge)
   ) {
     throw new Error('Неверная структура JSON-файла квиза.');
+  }
+
+  if (new Set(parsed.nodes.map(node => node.id)).size !== parsed.nodes.length ||
+      new Set(parsed.edges.map(edge => edge.id)).size !== parsed.edges.length) {
+    throw new Error('В файле повторяются идентификаторы блоков или связей.');
   }
 
   return {
