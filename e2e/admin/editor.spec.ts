@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixture";
 import { readFileSync } from "node:fs";
 test("editor preserves metadata, edits transitions and previews the saved scenario", async ({
   page,
@@ -118,7 +118,7 @@ test("editor preserves metadata, edits transitions and previews the saved scenar
     .click();
   await page.route('**/api/quizzes/'+quiz.id, async route => {
     if(route.request().method()==='PUT') await route.abort('failed');
-    else await route.continue();
+    else await route.fallback();
   });
   await name.fill('Offline draft');
   await expect(page.getByTestId('editor-save-status')).toContainText('Ошибка сохранения',{timeout:10000});
@@ -132,4 +132,85 @@ test("editor preserves metadata, edits transitions and previews the saved scenar
   await page.screenshot({
     path: ".cache/editor-" + (isMobile ? "mobile" : "desktop") + ".png",
   });
+});
+
+test('two tabs preserve the conflicting draft when local storage is full', async ({page, context, baseURL}) => {
+  test.setTimeout(60000);
+  const fixture = JSON.parse(readFileSync('.cache/admin-e2e.json','utf8'));
+  await context.addCookies([{name:'qf_session',value:fixture.user.token,domain:'127.0.0.1',path:'/'}]);
+  const headers = {Origin: baseURL!};
+  const create = await page.request.post('/api/quizzes',{ headers, data: {
+    name:'Two tabs', visibility:'private', quiz_data:{nodes:[],edges:[],description:'Preserved'},
+  }});
+  expect(create.status()).toBe(201);
+  const {id} = await create.json();
+  const path = '/api/quizzes/' + id;
+  const editor = '/#/editor/' + id;
+  const other = await context.newPage();
+  try {
+    const title = page.getByPlaceholder('Без названия',{exact:true});
+    const otherTitle = other.getByPlaceholder('Без названия',{exact:true});
+    let reads = 0, entitlements = 0;
+    other.on('request', request => {
+      if (request.method() === 'GET' && new URL(request.url()).pathname === path) reads++;
+      if (request.url().includes('billing/get-entitlement')) entitlements++;
+    });
+    await Promise.all([page.goto(editor), other.goto(editor)]);
+    await expect(title).toHaveValue('Two tabs');
+    await expect(otherTitle).toHaveValue('Two tabs');
+    await title.fill('First tab saved');
+    await expect.poll(async () => (await (await page.request.get(path)).json()).name, {timeout:10000}).toBe('First tab saved');
+    await other.evaluate(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('potok_backups_v2:')) localStorage.removeItem(key);
+      }
+      // Use the real browser quota. Leave less than the size of a single backup.
+      for (let n = 1024*1024; n >= 64; n /= 2) {
+        try {
+          for (let i = 0; i < 16; i++) localStorage.setItem('quota:' + n + ':' + i, 'x'.repeat(n));
+        } catch (e) {
+          if ((e as DOMException).name !== 'QuotaExceededError') throw e;
+        }
+      }
+    });
+    await otherTitle.fill('Unsaved local version');
+    const panel = other.getByTestId('editor-save-status');
+    await expect(panel).toContainText('Конфликт версий',{timeout:10000});
+    await panel.getByRole('button').first().click();
+    await panel.getByRole('button',{name:/Сохранить резервную копию/}).click();
+    await expect(panel.getByRole('alert')).toContainText('Резервная копия не записана');
+    await expect(otherTitle).toHaveValue('Unsaved local version');
+    expect(reads).toBe(1);
+    expect(entitlements).toBe(1);
+    const download = other.waitForEvent('download');
+    await panel.getByRole('button',{name:'Скачать копию в файл'}).click();
+    const copy = JSON.parse(readFileSync(await (await download).path(),'utf8'));
+    expect(copy).toMatchObject({currentQuizName:'Unsaved local version',description:'Preserved'});
+    await other.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith('quota:')) localStorage.removeItem(key);
+    });
+    await panel.getByRole('button',{name:/Сохранить резервную копию/}).click();
+    await expect(otherTitle).toHaveValue('First tab saved');
+    expect(reads).toBe(2);
+    expect(await other.evaluate(() => Object.keys(localStorage).some(key =>
+      key.startsWith('potok_backups_v2:') && localStorage.getItem(key)?.includes('Unsaved local version')))).toBe(true);
+    // An explicit restore after reloading must use the server revision we
+    // just read. Using the revision of the checkpoint would conflict again.
+    const current = await (await page.request.get(path)).json();
+    const restore = panel.getByRole('button', {name:/Unsaved local version/}).first();
+    if (!(await restore.isVisible())) await panel.getByRole('button').first().click();
+    const write = other.waitForRequest(req => req.method() === 'PUT' && new URL(req.url()).pathname === path);
+    await restore.click();
+    await expect(otherTitle).toHaveValue('Unsaved local version');
+    expect((await write).postDataJSON().expected_revision).toBe(current.revision);
+    await expect(panel).toContainText('Сохранено на сервере', {timeout:10000});
+    const restored = await (await page.request.get(path)).json();
+    expect(restored).toMatchObject({
+      name:'Unsaved local version', visibility:current.visibility, revision:current.revision + 1,
+      quiz_data:{description:'Preserved'},
+    });
+  } finally {
+    await other.close();
+    await page.request.delete(path,{headers});
+  }
 });

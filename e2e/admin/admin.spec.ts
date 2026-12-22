@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixture";
 import { readFileSync } from "node:fs";
 const fixtures = () =>
   JSON.parse(readFileSync(".cache/admin-e2e.json", "utf8"));
