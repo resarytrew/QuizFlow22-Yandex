@@ -5,12 +5,8 @@ import { chatCompletion, chatCompletionStream } from './aiProxy';
 
 export const AI_MODEL_TEXT = 'openai/gpt-4o-mini';
 export const AI_MODEL_JSON = 'google/gemini-3-flash-preview';
-export const AI_MODEL = AI_MODEL_TEXT;
 
-type ChatRole = 'system' | 'user' | 'assistant';
-export type ChatMessage = { role: ChatRole; content: string };
-
-export type StreamCallbacks = {
+type StreamCallbacks = {
   onToken?: (token: string) => void;
   onError?: (err: unknown) => void;
 };
@@ -192,7 +188,7 @@ function tryParseJson<T>(text: string): { data: T; jsonText: string } | null {
   return null;
 }
 
-export async function repairJsonViaOpenRouter(badText: string, signal?: AbortSignal): Promise<string | null> {
+async function repairJsonViaOpenRouter(badText: string, signal?: AbortSignal): Promise<string | null> {
   const prompt = `Fix this JSON. Return ONLY valid JSON.
 Rules:
 - Double quotes for keys/strings
