@@ -23,6 +23,7 @@ const SubscriptionProgress: React.FC<SubscriptionProgressProps> = ({ start, end 
     <div
       className="mt-4 h-1.5 w-full rounded-full bg-stone-200 overflow-hidden"
       role="progressbar"
+      aria-label="Прошло оплаченного периода"
       aria-valuenow={Math.round(pct)}
       aria-valuemin={0}
       aria-valuemax={100}

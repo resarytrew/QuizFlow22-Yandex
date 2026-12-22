@@ -14,9 +14,9 @@ import {
 } from './featureLabels';
 
 export type BadgeKind = 'popular' | 'bestValue' | 'current' | null;
-export type CardTheme = 'light' | 'dark';
+type CardTheme = 'light' | 'dark';
 
-export interface PricingCardProps {
+interface PricingCardProps {
   plan: DerivedPlan;
   badge: BadgeKind;
   isCurrent: boolean;

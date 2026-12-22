@@ -13,7 +13,7 @@ export class BillingError extends Error {
   }
 }
 
-export interface RedeemPromoResponse {
+interface RedeemPromoResponse {
   ok: true;
   grant: {
     plan: string;
@@ -21,7 +21,7 @@ export interface RedeemPromoResponse {
   };
 }
 
-export interface CreateCheckoutResponse {
+interface CreateCheckoutResponse {
   confirmation_url: string;
   payment_id: string;
   amount: string;
@@ -34,11 +34,16 @@ export async function redeemPromoCode(code: string): Promise<RedeemPromoResponse
 
 export async function createCheckout(
   planId: PlanId,
-  _paymentMethod: CheckoutPaymentMethod = 'any',
-  _returnPath: string = '/billing/return',
+  paymentMethod: CheckoutPaymentMethod = 'any',
+  expectedPrice?: number,
 ): Promise<CreateCheckoutResponse> {
   const plan = planId === 'pro_yearly' ? 'yearly' : 'monthly';
-  const result = await api.createCheckout(plan);
+  const result = await api.createCheckout(plan, paymentMethod, expectedPrice).catch((error: unknown) => {
+    if (error instanceof Error && 'status' in error && typeof error.status === 'number') {
+      throw new BillingError(error.message, error.status, {error:'code' in error ? error.code : null});
+    }
+    throw error;
+  });
   return {
     confirmation_url: result.confirmation_url,
     payment_id: result.payment_id,
