@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS public.users (
   updated_at  timestamptz DEFAULT now()
 );
 
--- Функция для получения user_id из JWT (замена auth.uid())
--- Вызывается через SET LOCAL в начале каждой транзакции (queryAsUser)
+-- Совместимость с политиками, которые читают локальный контекст транзакции.
+-- В действующем API владелец данных проверяется в запросах явно.
 CREATE OR REPLACE FUNCTION public.current_user_id()
 RETURNS uuid
 LANGUAGE sql

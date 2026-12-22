@@ -3,7 +3,7 @@ process.env.OTP_PEPPER = 'test-pepper';
 
 const fixtures = vi.hoisted(() => ({
   user: null as { id: string; email: string } | null,
-  quiz: { id: '11111111-1111-4111-8111-111111111111', user_id: 'owner', visibility: 'public' },
+  quiz: { id: '11111111-1111-4111-8111-111111111111', user_id: 'owner', visibility: 'public', playable: true },
   rows: new Map<string, { id: string; score: number; quizId: string; data: Record<string, unknown> }>(),
   queries: [] as Array<{ sql: string; params: unknown[] }>,
 }));
@@ -14,6 +14,7 @@ vi.mock('../_shared/db', () => ({
   query: async (sql: string, params: unknown[] = []) => {
     fixtures.queries.push({ sql, params });
     if (sql.includes('FROM public.quizzes')) return params.length > 1 && params[1] !== fixtures.quiz.user_id ? [] : [fixtures.quiz];
+    if (sql.includes('WITH aliases AS')) return [{id:'session', result_id:'outcome', score:999, results_data:{score_trust:'verified'}}];
     if (sql.includes('FROM public.quiz_sessions')) return [];
     if (sql.includes('FROM public.quiz_results')) return [{ score: 999, results_data: { score_trust: 'verified' } }];
     if (sql.includes('INSERT INTO public.quiz_results')) {
@@ -36,7 +37,7 @@ const post = (payload: Record<string, unknown>) => handler({ httpMethod: 'POST',
 const quizId = '11111111-1111-4111-8111-111111111111';
 
 describe('untrusted quiz results', () => {
-  beforeEach(() => { fixtures.rows.clear(); fixtures.queries.length = 0; fixtures.user = null; fixtures.quiz.visibility = 'public'; });
+  beforeEach(() => { fixtures.rows.clear(); fixtures.queries.length = 0; fixtures.user = null; fixtures.quiz.visibility = 'public'; fixtures.quiz.playable = true; });
 
   it('labels client scores as unverified and does not accept a client trust claim', async () => {
     const response = await post({ quiz_id: quizId, session_id: 'anon-1', score: 42, results_data: { score_trust: 'verified' } });
@@ -60,8 +61,10 @@ describe('untrusted quiz results', () => {
 
   it('does not allow a public request to write a private quiz or update another session', async () => {
     fixtures.quiz.visibility = 'private';
+    fixtures.quiz.playable = false;
     expect((await post({ quiz_id: quizId, session_id: 's', score: 5 })).statusCode).toBe(404);
     fixtures.quiz.visibility = 'public';
+    fixtures.quiz.playable = true;
     await post({ quiz_id: quizId, session_id: 's', score: 5 });
     expect(fixtures.queries.some(({ sql }) => sql.includes('UPDATE public.quiz_sessions'))).toBe(false);
   });

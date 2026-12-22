@@ -1,7 +1,9 @@
 import { AccountBlockedError } from '../_shared/auth';
 import { verifyAuth, ensureUser, type AuthUser } from '../_shared/auth';
+import { playableSql } from '../_shared/publication';
 import { query } from '../_shared/db';
 import { corsHeaders, handleCors } from '../_shared/cors';
+import { readAnalytics } from './analytics';
 import { randomUUID } from 'node:crypto';
 import { enforceRateLimit } from '../_shared/rateLimit';
 
@@ -45,41 +47,8 @@ async function getAnalytics(event: any, params: any) {
   );
   if (!ownerRows.length) return response(401, { error: 'Unauthorized' }, headers);
 
-  const sessions = await query(
-    `SELECT id, created_at, COALESCE(started_at, created_at) as started_at,
-            COALESCE(completed_at, created_at) as completed_at,
-            quiz_id, user_id,
-            CASE COALESCE(status, 'completed')
-              WHEN 'active' THEN 'in_progress'
-              ELSE COALESCE(status, 'completed')
-            END as status,
-            0 as score,
-            '{}'::jsonb as variables,
-            '[]'::jsonb as achievements,
-            COALESCE(path_data, '[]'::jsonb) as path_data,
-            NULL::integer as time_spent_seconds
-     FROM public.quiz_sessions
-     WHERE quiz_id = $1
-     ORDER BY created_at DESC
-     LIMIT 500`,
-    [quizId],
-  );
-
-  const results = await query(
-    `SELECT id, quiz_id, session_id, user_id, score, final_node_title,
-            participant_name, participant_email,
-            COALESCE(results_data, '{}'::jsonb) as results_data,
-            COALESCE(path_data, '[]'::jsonb) as path_data,
-            time_spent_seconds, created_at
-     FROM public.quiz_results
-     WHERE quiz_id = $1
-     ORDER BY created_at DESC
-     LIMIT 500`,
-    [quizId],
-  );
-
-  // Legacy rows are also client-submitted and must never be treated as verified.
-  return response(200, { sessions, results: results.map(result => ({ ...result, score_trust: 'unverified', results_data: { ...normalizeJsonObject(result.results_data), score_trust: 'unverified' } })) }, headers);
+  const report = await readAnalytics(quizId, params);
+  return report ? response(200, report, headers) : response(400, {error: 'invalid_period_or_page'}, headers);
 }
 
 async function saveResult(event: any) {
@@ -101,7 +70,7 @@ async function saveResult(event: any) {
   if (user) await ensureUser(user.id, user.email);
 
   const quizRows = await query(
-    `SELECT id, user_id, visibility
+    `SELECT id, user_id, visibility, (${playableSql}) AS playable
      FROM public.quizzes
      WHERE id = $1 AND deleted_at IS NULL`,
     [quizId],
@@ -131,29 +100,62 @@ async function saveResult(event: any) {
   const finalNodeTitle = clampString(body.final_node_title, 300, 'Завершено');
   const resultsData: Record<string, unknown> = { ...normalizeJsonObject(body.results_data), score_trust: 'unverified' };
   const pathData = clampPathData(body.path_data);
+  const receipt = typeof body.submission_id === 'string' && UUID_RE.test(body.submission_id)
+    ? body.submission_id : null;
+  delete resultsData._submission_id;
+  delete resultsData._exit_revision;
+  if (receipt) resultsData._submission_id = receipt;
+  if (receipt && resultsData.abandoned === true && Number.isSafeInteger(body.exit_revision) && body.exit_revision > 0) {
+    resultsData._exit_revision = body.exit_revision;
+  }
+  const values = [
+    quizId, sessionId, user?.id ?? null, score, participantName, participantEmail,
+    finalNodeTitle, JSON.stringify(resultsData), JSON.stringify(pathData), timeSpentSeconds,
+  ];
 
-  const [result] = await query(
+  let [result] = await query(
     `INSERT INTO public.quiz_results
        (quiz_id, session_id, user_id, score, participant_name, participant_email,
         final_node_title, results_data, path_data, time_spent_seconds)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10)
      ON CONFLICT (session_id) DO NOTHING
      RETURNING id, score`,
-    [
-      quizId,
-      sessionId,
-      user?.id ?? null,
-      score,
-      participantName,
-      participantEmail,
-      finalNodeTitle,
-      JSON.stringify(resultsData),
-      JSON.stringify(pathData),
-      timeSpentSeconds,
-    ],
+    values,
   );
 
-  if (!result) return response(409, { error: 'Result already submitted' }, headers);
+  // Only the same unfinished attempt may advance to a later exit or finish.
+  // Check the revision under the row lock so out-of-order beacons cannot
+  // roll back progress. Old clients without revisions can still finish.
+  if (!result && receipt && (resultsData.abandoned !== true || resultsData._exit_revision)) {
+    [result] = await query(
+      `UPDATE public.quiz_results
+          SET score=$4, participant_name=$5, participant_email=$6, final_node_title=$7,
+              results_data=$8::jsonb, path_data=$9::jsonb, time_spent_seconds=$10, created_at=now()
+        WHERE quiz_id=$1 AND session_id=$2 AND user_id IS NOT DISTINCT FROM $3::uuid
+          AND results_data->'abandoned'='true'::jsonb
+          AND results_data->>'_submission_id' = ($8::jsonb->>'_submission_id')
+          AND (($8::jsonb->'abandoned') IS DISTINCT FROM 'true'::jsonb OR
+               ($8::jsonb->'_exit_revision') > COALESCE(results_data->'_exit_revision', '0'::jsonb))
+        RETURNING id, score`, values,
+    );
+  }
+  if (!result) {
+    // A second statement can see a concurrent insert that won the unique-key race.
+    // A session ID alone must never confirm another participant's submission.
+    if (receipt) {
+      const [saved] = await query(
+        `SELECT id, score FROM public.quiz_results
+          WHERE quiz_id=$1 AND session_id=$2 AND user_id IS NOT DISTINCT FROM $3::uuid
+            AND score=$4 AND participant_name=$5 AND participant_email IS NOT DISTINCT FROM $6::text
+            AND final_node_title=$7 AND results_data=$8::jsonb AND path_data=$9::jsonb
+            AND time_spent_seconds=$10`, values,
+      );
+      if (saved) return response(200, {
+        id: saved.id, score: saved.score, session_id: sessionId, score_trust: 'unverified', replayed: true,
+      }, headers);
+    }
+    return response(409, { error: 'Result already submitted' }, headers);
+  }
 
   // An opaque session token or row ID is not sufficient authorization on its own.
   if (user && resultsData.abandoned !== true) await query(
@@ -169,7 +171,7 @@ async function saveResult(event: any) {
 }
 
 function canSavePublicResult(quiz: any, user: AuthUser | null): boolean {
-  if (quiz.visibility === 'public' || quiz.visibility === 'unlisted') return true;
+  if (quiz.playable === true) return true;
   return quiz.visibility === 'private' && Boolean(user && user.id === quiz.user_id);
 }
 
